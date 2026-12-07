@@ -4,6 +4,7 @@
 //! `telegram-lviv-flat-rent-bot`                       — watch sources and send matching flats.
 //! `telegram-lviv-flat-rent-bot backfill <days> [--send]` — replay recent channel posts (stats; `--send` sends).
 
+mod agy;
 mod analyze;
 mod config;
 mod filter;
@@ -42,6 +43,46 @@ fn evaluate(l: &Listing, cfg: &config::Config, rates: Option<Rates>, st: &mut st
     filter::decide(&l.text, &p, &place, &cfg.filter, rates)?;
     let seen_text = st.seen_before(l.key.as_deref().unwrap_or(&l.text));
     // The same dom.ria / rieltor ad reaches us via @homierentbot and LUN: one link, one card.
+    let seen_url = !l.url.starts_with("https://t.me/") && st.seen_before(&l.url);
+    if seen_text || seen_url {
+        return Err(Skip::Duplicate);
+    }
+    Ok(l.card(&p, &place, rates))
+}
+
+async fn evaluate_with_agy(
+    l: &Listing,
+    cfg: &config::Config,
+    rates: Option<Rates>,
+    st: &mut state::State,
+    agy: Option<&agy::Client>,
+) -> Result<String, Skip> {
+    let mut p = l.facts.clone().unwrap_or_else(|| parse::parse(&l.text));
+    let mut place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
+
+    let text_fp = state::fingerprint(l.key.as_deref().unwrap_or(&l.text));
+    let url_dup = !l.url.starts_with("https://t.me/") && st.sent.contains(&state::fingerprint(&l.url));
+    if st.sent.contains(&text_fp) || url_dup {
+        return Err(Skip::Duplicate);
+    }
+
+    if let Some(client) = agy {
+        if l.facts.is_none()
+            && !l.text.trim().is_empty()
+            && !filter::is_seeker(&l.text)
+            && !p.rented
+            && !p.not_flat
+            && agy::should_fallback(&l.text, &p, &place)
+        {
+            match client.analyze(&l.text).await {
+                Ok(res) => agy::merge(&mut p, &mut place, res)?,
+                Err(e) => eprintln!("agy {}: {e:#}", l.id),
+            }
+        }
+    }
+
+    filter::decide(&l.text, &p, &place, &cfg.filter, rates)?;
+    let seen_text = st.seen_before(l.key.as_deref().unwrap_or(&l.text));
     let seen_url = !l.url.starts_with("https://t.me/") && st.seen_before(&l.url);
     if seen_text || seen_url {
         return Err(Skip::Duplicate);
@@ -118,6 +159,7 @@ async fn main() -> Result<()> {
     let poll = Duration::from_secs(std::env::var("POLL_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(60));
     let bot = tg::Bot::new(&token);
     let http = reqwest::Client::new();
+    let agy = agy::Client::from_env(http.clone());
     let mut rates = Rates::fetch(&http).await.inspect_err(|e| eprintln!("PrivatBank rates: {e:#}")).ok();
     let mut rates_at = Instant::now();
 
@@ -234,6 +276,9 @@ async fn main() -> Result<()> {
     let mut st = state::State::load(state_dir.join("state.json"))?;
 
     // Start is logged only: a chat message on every restart is noise.
+    if let Some(ref client) = agy {
+        println!("agy-runner: enabled ({})", client.url());
+    }
     println!("started: {} sources, poll every {}s\n{}", sources.len(), poll.as_secs(), cfg.summary());
 
     if let Err(e) = bot.set_commands(&[("start", "Статус бота"), ("refresh", "Перевірити зараз")]).await {
@@ -251,7 +296,7 @@ async fn main() -> Result<()> {
             }
         }
         for src in &sources {
-            if let Err(e) = check(&user, &bot, &chats, src, &cfg, rates, &mut st).await {
+            if let Err(e) = check(&user, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref()).await {
                 eprintln!("@{}: {e:#}", src.name);
             }
         }
@@ -355,10 +400,11 @@ async fn check(
     cfg: &config::Config,
     rates: Option<Rates>,
     st: &mut state::State,
+    agy: Option<&agy::Client>,
 ) -> Result<()> {
     let after = st.last_seen.get(&src.name).copied();
     for l in user.fetch(src, after, FIRST_RUN).await? {
-        if let Ok(card) = evaluate(&l, cfg, rates, st) {
+        if let Ok(card) = evaluate_with_agy(&l, cfg, rates, st, agy).await {
             deliver(user, bot, chats, &l, &card).await?;
         }
         st.last_seen.insert(src.name.clone(), l.id);

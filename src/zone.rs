@@ -129,6 +129,34 @@ pub fn place(text: &str) -> Place {
     Place::Outside
 }
 
+/// Canonical short street names in the zone, for LLM prompt context.
+pub fn street_names() -> Vec<&'static str> {
+    STREETS.iter().map(|s| s.short.as_str()).collect()
+}
+
+/// Match an LLM-returned street name against the zone's canonical list.
+pub fn match_canonical(name: &str) -> Option<String> {
+    let norm = normalize(name);
+    let clean = norm
+        .trim_start_matches("вул.")
+        .trim_start_matches("вулиця")
+        .trim_start_matches("просп.")
+        .trim_start_matches("проспект")
+        .trim_start_matches("пл.")
+        .trim_start_matches("площа")
+        .trim();
+    if clean.chars().count() < 4 {
+        return None;
+    }
+    STREETS
+        .iter()
+        .find(|s| {
+            let sn = normalize(&s.short);
+            sn == clean || sn.contains(clean) || clean.contains(&sn)
+        })
+        .map(|s| s.short.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Place, place};
