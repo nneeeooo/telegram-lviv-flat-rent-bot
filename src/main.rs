@@ -24,6 +24,8 @@ use listing::Listing;
 use rates::Rates;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// Posts checked per source on the very first run.
@@ -155,7 +157,8 @@ async fn main() -> Result<()> {
         .split(',')
         .map(|s| s.trim().parse().with_context(|| format!("TELEGRAM_CHAT_ID: {s:?} is not a chat id")))
         .collect::<Result<_>>()?;
-    let cfg = config::Config::load(&std::env::var("CONFIG_PATH").unwrap_or_else(|_| "config.toml".into()))?;
+    let mut cfg = config::Config::load(&std::env::var("CONFIG_PATH").unwrap_or_else(|_| "config.toml".into()))?;
+    let default_price = cfg.filter.max_price_uah;
     let poll = Duration::from_secs(std::env::var("POLL_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(60));
     let bot = tg::Bot::new(&token);
     let http = reqwest::Client::new();
@@ -274,6 +277,9 @@ async fn main() -> Result<()> {
     }
     user.save()?;
     let mut st = state::State::load(state_dir.join("state.json"))?;
+    if let Some(p) = st.max_price_uah {
+        cfg.filter.max_price_uah = p;
+    }
 
     // Start is logged only: a chat message on every restart is noise.
     if let Some(ref client) = agy {
@@ -281,26 +287,62 @@ async fn main() -> Result<()> {
     }
     println!("started: {} sources, poll every {}s\n{}", sources.len(), poll.as_secs(), cfg.summary());
 
-    if let Err(e) = bot.set_commands(&[("start", "Статус бота"), ("refresh", "Перевірити зараз")]).await {
+    if let Err(e) = bot
+        .set_commands(&[
+            ("status", "Статус бота"),
+            ("refresh", "Оголошення за сьогодні"),
+            ("price", "Ліміт ціни (грн)"),
+            ("start", "Команди бота"),
+        ])
+        .await
+    {
         eprintln!("setMyCommands: {e:#}");
     }
-    let refresh = std::sync::Arc::new(tokio::sync::Notify::new());
-    tokio::spawn(answer_start(tg::Bot::new(&token), chats.clone(), refresh.clone()));
+    let refresh = Arc::new(tokio::sync::Notify::new());
+    let force_today = Arc::new(AtomicBool::new(false));
+    let price_changed = Arc::new(tokio::sync::Notify::new());
+    let max_price = Arc::new(AtomicU32::new(cfg.filter.max_price_uah));
+    tokio::spawn(answer_start(
+        tg::Bot::new(&token),
+        chats.clone(),
+        refresh.clone(),
+        force_today.clone(),
+        max_price.clone(),
+        default_price,
+        price_changed.clone(),
+        agy.is_some(),
+    ));
 
     let mut lun_at: Option<Instant> = None;
     loop {
+        let cur_price = max_price.load(Ordering::Relaxed);
+        if cur_price != cfg.filter.max_price_uah {
+            cfg.filter.max_price_uah = cur_price;
+            st.max_price_uah = Some(cur_price);
+            if let Err(e) = st.save() {
+                eprintln!("save price: {e:#}");
+            }
+        }
         if rates.is_none() || rates_at.elapsed() > RATES_EVERY {
             match Rates::fetch(&http).await {
                 Ok(r) => (rates, rates_at) = (Some(r), Instant::now()),
                 Err(e) => eprintln!("PrivatBank rates: {e:#}"),
             }
         }
+        let run_today = force_today.swap(false, Ordering::Relaxed);
+        let mut today_sent = 0usize;
         for src in &sources {
-            if let Err(e) = check(&user, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref()).await {
-                eprintln!("@{}: {e:#}", src.name);
+            let res = if run_today {
+                check_today(&user, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref()).await
+            } else {
+                check(&user, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref()).await.map(|()| 0)
+            };
+            match res {
+                Ok(n) => today_sent += n,
+                Err(e) => eprintln!("@{}: {e:#}", src.name),
             }
         }
-        if lun_at.is_none_or(|t| t.elapsed() > LUN_EVERY) {
+        if run_today || lun_at.is_none_or(|t| t.elapsed() > LUN_EVERY) {
             lun_at = Some(Instant::now());
             for page in &cfg.sources.lun {
                 if let Err(e) = check_lun(&http, &user, &bot, &chats, page, &cfg, rates, &mut st).await {
@@ -308,18 +350,60 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        if run_today {
+            let msg = if today_sent == 0 {
+                "✅ Нових оголошень за сьогодні немає.".to_string()
+            } else {
+                format!("✅ За сьогодні надіслано {today_sent} нових оголошень.")
+            };
+            for &chat in &chats {
+                bot.send(chat, &msg).await.ok();
+            }
+        }
         // /refresh wakes the loop early and forces a LUN pass too.
         tokio::select! {
             _ = tokio::time::sleep(poll) => {}
             _ = refresh.notified() => lun_at = None,
+            _ = price_changed.notified() => {}
         }
     }
 }
 
-/// Answer `/start` with a ping, so recipients can check the bot is alive. Only the configured
-/// recipients get an answer; anyone else who finds the bot is ignored. `/refresh` triggers a check now.
-async fn answer_start(bot: tg::Bot, chats: Vec<i64>, refresh: std::sync::Arc<tokio::sync::Notify>) {
-    let ping ="✅ Бот працює. Канали щохвилини, LUN кожні 5 хв. /refresh — перевірити зараз.";
+enum PriceCmd {
+    Show,
+    Set(u32),
+    Reset,
+    Invalid,
+}
+
+fn parse_price_cmd(text: &str) -> PriceCmd {
+    let mut parts = text.split_whitespace();
+    let _cmd = parts.next();
+    let rest: String = parts.collect::<Vec<_>>().join("");
+    if rest.is_empty() {
+        return PriceCmd::Show;
+    }
+    if rest.eq_ignore_ascii_case("reset") {
+        return PriceCmd::Reset;
+    }
+    match rest.parse::<u32>() {
+        Ok(v) if v > 0 => PriceCmd::Set(v),
+        _ => PriceCmd::Invalid,
+    }
+}
+
+/// Answer `/status`, `/start`, `/refresh`, and `/price` for configured recipients.
+#[allow(clippy::too_many_arguments)]
+async fn answer_start(
+    bot: tg::Bot,
+    chats: Vec<i64>,
+    refresh: Arc<tokio::sync::Notify>,
+    force_today: Arc<AtomicBool>,
+    max_price: Arc<AtomicU32>,
+    default_price: u32,
+    price_changed: Arc<tokio::sync::Notify>,
+    agy_enabled: bool,
+) {
     let mut offset = 0;
     loop {
         match bot.updates(offset).await {
@@ -327,15 +411,48 @@ async fn answer_start(bot: tg::Bot, chats: Vec<i64>, refresh: std::sync::Arc<tok
                 for u in updates {
                     offset = u.update_id + 1;
                     let Some(m) = u.message else { continue };
-                    let text = m.text.as_deref().unwrap_or("").trim_start();
-                    if text.starts_with("/refresh") && chats.contains(&m.chat.id) {
-                        refresh.notify_one();
-                        bot.send(m.chat.id, "🔄 Перевіряю зараз…").await.ok();
+                    if !chats.contains(&m.chat.id) {
                         continue;
                     }
-                    let is_start = text.starts_with("/start");
-                    if is_start && chats.contains(&m.chat.id) {
-                        if let Err(e) = bot.send(m.chat.id, ping).await {
+                    let text = m.text.as_deref().unwrap_or("").trim_start();
+                    if text.starts_with("/refresh") {
+                        force_today.store(true, Ordering::Relaxed);
+                        refresh.notify_one();
+                        bot.send(m.chat.id, "🔄 Перевіряю всі оголошення за сьогодні…").await.ok();
+                    } else if text.starts_with("/price") {
+                        let reply = match parse_price_cmd(text) {
+                            PriceCmd::Show => format!(
+                                "💰 Поточний ліміт ціни: до {} грн.\nЗмінити: /price 25000 або /price reset",
+                                max_price.load(Ordering::Relaxed)
+                            ),
+                            PriceCmd::Set(v) => {
+                                max_price.store(v, Ordering::Relaxed);
+                                price_changed.notify_one();
+                                format!("✅ Ліміт ціни оновлено: до {v} грн.")
+                            }
+                            PriceCmd::Reset => {
+                                max_price.store(default_price, Ordering::Relaxed);
+                                price_changed.notify_one();
+                                format!("✅ Ліміт ціни скинуто до {default_price} грн.")
+                            }
+                            PriceCmd::Invalid => "Вкажіть суму в грн, наприклад: /price 25000 або /price reset".to_string(),
+                        };
+                        bot.send(m.chat.id, &reply).await.ok();
+                    } else if text.starts_with("/status") {
+                        let agy_state = if agy_enabled { "увімкнено" } else { "вимкнено" };
+                        let status = format!(
+                            "✅ Бот працює.\n💰 Ліміт ціни: до {} грн\n🤖 agy-runner: {agy_state}\n⏱ Канали щохвилини, LUN кожні 5 хв.",
+                            max_price.load(Ordering::Relaxed)
+                        );
+                        if let Err(e) = bot.send(m.chat.id, &status).await {
+                            eprintln!("/status reply to {}: {e:#}", m.chat.id);
+                        }
+                    } else if text.starts_with("/start") {
+                        let help = "👋 Бот оренди квартир у Львові (Франківський р-н).\n\n\
+                            /status — статус бота та поточні фільтри\n\
+                            /refresh — підтягнути непереглянуті оголошення за сьогодні\n\
+                            /price [сума|reset] — показати або змінити ліміт ціни в грн";
+                        if let Err(e) = bot.send(m.chat.id, help).await {
                             eprintln!("/start reply to {}: {e:#}", m.chat.id);
                         }
                     }
@@ -391,7 +508,45 @@ async fn check_lun(
     st.save()
 }
 
+/// Midnight in Kyiv (UTC+2) as unix seconds for the given timestamp.
+fn today_start_unix(now_unix: i64) -> i64 {
+    const KYIV_OFFSET: i64 = 2 * 3600;
+    let local = now_unix + KYIV_OFFSET;
+    local - local.rem_euclid(86400) - KYIV_OFFSET
+}
+
+/// Pull all offerings posted today for one source and deliver those not yet seen.
+#[allow(clippy::too_many_arguments)]
+async fn check_today(
+    user: &userbot::Userbot,
+    bot: &tg::Bot,
+    chats: &[i64],
+    src: &userbot::Source,
+    cfg: &config::Config,
+    rates: Option<Rates>,
+    st: &mut state::State,
+    agy: Option<&agy::Client>,
+) -> Result<usize> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+    let since = today_start_unix(now);
+    let mut sent = 0;
+    for l in user.fetch_since(src, since).await? {
+        if let Ok(card) = evaluate_with_agy(&l, cfg, rates, st, agy).await {
+            deliver(user, bot, chats, &l, &card).await?;
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            sent += 1;
+        }
+        let prev = st.last_seen.get(&src.name).copied().unwrap_or(0);
+        if l.id > prev {
+            st.last_seen.insert(src.name.clone(), l.id);
+        }
+        st.save()?;
+    }
+    Ok(sent)
+}
+
 /// Send new matching posts of one source; remember progress after each post.
+#[allow(clippy::too_many_arguments)]
 async fn check(
     user: &userbot::Userbot,
     bot: &tg::Bot,
@@ -411,4 +566,19 @@ async fn check(
         st.save()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PriceCmd, parse_price_cmd};
+
+    #[test]
+    fn price_command_parsing() {
+        assert!(matches!(parse_price_cmd("/price"), PriceCmd::Show));
+        assert!(matches!(parse_price_cmd("/price 28000"), PriceCmd::Set(28000)));
+        assert!(matches!(parse_price_cmd("/price@mybot 28 000"), PriceCmd::Set(28000)));
+        assert!(matches!(parse_price_cmd("/price reset"), PriceCmd::Reset));
+        assert!(matches!(parse_price_cmd("/price 0"), PriceCmd::Invalid));
+        assert!(matches!(parse_price_cmd("/price abc"), PriceCmd::Invalid));
+    }
 }

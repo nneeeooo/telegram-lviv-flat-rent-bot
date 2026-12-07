@@ -12,6 +12,9 @@ pub struct State {
     /// Fingerprints of recently sent posts: channels repost the same flat again and again.
     #[serde(default)]
     pub sent: VecDeque<u64>,
+    /// Runtime override for `filter.max_price_uah` set via `/price`.
+    #[serde(default)]
+    pub max_price_uah: Option<u32>,
     #[serde(skip)]
     path: PathBuf,
 }
