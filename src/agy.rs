@@ -1,5 +1,5 @@
-//! Fallback structured extraction via `agy-runner` (`AGY_RUNNER_URL`) when regex parsing
-//! misses fields, hits misspelled street names, or sees ambiguous descriptions.
+//! Fallback structured extraction via `agy-runner` (`AGY_RUNNER_URL`, bearer `AGY_RUNNER_TOKEN`)
+//! when regex parsing misses fields, hits misspelled street names, or sees ambiguous descriptions.
 
 use crate::filter::Skip;
 use crate::parse::{Currency, Heating, Parsed, Price, Seller, normalize};
@@ -18,6 +18,7 @@ const RATE_WINDOW: Duration = Duration::from_secs(600);
 pub struct Client {
     http: reqwest::Client,
     url: String,
+    token: String,
     calls: Arc<Mutex<VecDeque<Instant>>>,
 }
 
@@ -46,7 +47,13 @@ impl Client {
         if url.is_empty() {
             return None;
         }
-        Some(Self { http, url, calls: Arc::new(Mutex::new(VecDeque::new())) })
+        // agy-runner rejects requests without its bearer token (401), so no token means no fallback.
+        let token = std::env::var("AGY_RUNNER_TOKEN").unwrap_or_default().trim().to_string();
+        if token.is_empty() {
+            eprintln!("agy-runner: disabled (AGY_RUNNER_URL set, AGY_RUNNER_TOKEN missing)");
+            return None;
+        }
+        Some(Self { http, url, token, calls: Arc::new(Mutex::new(VecDeque::new())) })
     }
 
     pub fn url(&self) -> &str {
@@ -114,6 +121,7 @@ impl Client {
         let resp = self
             .http
             .post(format!("{}/extract", self.url))
+            .bearer_auth(&self.token)
             .timeout(Duration::from_secs(60))
             .json(&json!({
                 "prompt": prompt,
