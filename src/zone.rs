@@ -129,6 +129,63 @@ pub fn place(text: &str) -> Place {
     Place::Outside
 }
 
+/// Extract a house number right after the matched street in `text` (or OLX URL slug), e.g. "22а" / "59".
+pub fn house_number(text: &str, street: &str, url: &str) -> Option<String> {
+    let key = street.split_whitespace().last()?;
+    let mut stem = normalize(key);
+    if stem.ends_with(['а', 'я', 'і', 'и', 'ї', 'о', 'е', 'у', 'ю']) {
+        stem.pop();
+    }
+    if stem.chars().count() < 4 {
+        return None;
+    }
+    let s = regex::escape(&stem);
+    let pat = format!(r"\b{s}\w*[^\S\n]*,?[^\S\n]*(?:буд\.?[^\S\n]*)?(\d{{1,3}}(?:[-/]?[а-яa-z])?)\b");
+    if let Ok(re) = Regex::new(&pat) {
+        let t = normalize(text);
+        if let Some(c) = re.captures(&t) {
+            return Some(c[1].to_string());
+        }
+    }
+    // Fallback: OLX URL slug "...-chuprinki-59-ID11CRYM"
+    if let Some(slug) = url.split("/obyavlenie/").nth(1).and_then(|s| s.split("-ID").next()) {
+        let slug = slug.to_lowercase();
+        let slug_pat = format!(r"{}[a-z]*-(\d{{1,3}}[a-z]?)(?:-|$)", olx_translit(&stem));
+        if let Ok(re) = Regex::new(&slug_pat) {
+            if let Some(c) = re.captures(&slug) {
+                return Some(c[1].to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Geocode `street + house` in Lviv via free OpenStreetMap Nominatim (bounded to Lviv).
+pub async fn geocode_lviv(http: &reqwest::Client, street: &str, house: &str) -> Option<(f64, f64)> {
+    #[derive(Deserialize)]
+    struct Hit {
+        lat: String,
+        lon: String,
+    }
+    let q = crate::listing::urlencode(&format!("вулиця {street} {house}, Львів, Україна"));
+    let url = format!(
+        "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ua&viewbox=23.85,49.92,24.18,49.74&bounded=1&q={q}"
+    );
+    let resp = http
+        .get(&url)
+        .header("User-Agent", "telegram-lviv-flat-rent-bot (personal)")
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let hits: Vec<Hit> = resp.json().await.ok()?;
+    let h = hits.first()?;
+    Some((h.lat.parse().ok()?, h.lon.parse().ok()?))
+}
+
 /// Canonical short street names in the zone, for LLM prompt context.
 pub fn street_names() -> Vec<&'static str> {
     STREETS.iter().map(|s| s.short.as_str()).collect()
@@ -230,6 +287,24 @@ mod tests {
         assert!(super::in_zone(49.8300, 24.0040)); // Мельника / Єфремова
         assert!(!super::in_zone(49.7983, 24.0107)); // Трускавецька, Франківський but south of the zone
         assert!(!super::in_zone(49.8420, 24.0310)); // city centre
+    }
+
+    #[test]
+    fn extracts_house_number_from_text_and_olx_slug() {
+        assert_eq!(
+            super::house_number("Оренда 2к, вул. Коновальця, 22а", "Євгена Коновальця", "").as_deref(),
+            Some("22а")
+        );
+        assert_eq!(
+            super::house_number(
+                "2к квартира",
+                "Генерала Чупринки",
+                "https://www.olx.ua/d/uk/obyavlenie/orenda-2k-na-vul-generala-chuprinki-59-ID11CRYM.html"
+            )
+            .as_deref(),
+            Some("59")
+        );
+        assert_eq!(super::house_number("Оренда на вул. Коновальця", "Євгена Коновальця", ""), None);
     }
 
     #[test]

@@ -200,6 +200,25 @@ impl Userbot {
         Ok(out)
     }
 
+    /// Fetch one specific message by id (plus its album photos, if any).
+    pub async fn fetch_by_id(&self, src: &Source, target_id: i64) -> Result<Option<Listing>> {
+        let start = (target_id as i32).saturating_add(12);
+        let mut it = self.client.iter_messages(src.peer).offset_id(start).limit(25);
+        let mut albums = Albums::default();
+        while let Some(m) = it.next().await? {
+            let id = i64::from(m.id());
+            if let Some(l) = albums.take(src, &m) {
+                if l.id == target_id {
+                    return Ok(Some(l));
+                }
+            }
+            if id < target_id {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
     /// Photo bytes (largest size Telegram keeps, ~100-300 KB).
     pub async fn download(&self, photo: &Photo) -> Result<Vec<u8>> {
         let mut it = self.client.iter_download(photo);

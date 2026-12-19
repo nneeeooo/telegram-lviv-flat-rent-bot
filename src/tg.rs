@@ -42,6 +42,13 @@ pub struct Update {
 pub struct Message {
     pub chat: Chat,
     pub text: Option<String>,
+    pub reply_to_message: Option<ReplyMessage>,
+}
+
+#[derive(Deserialize)]
+pub struct ReplyMessage {
+    pub text: Option<String>,
+    pub caption: Option<String>,
 }
 
 #[derive(Deserialize)]

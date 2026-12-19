@@ -24,8 +24,8 @@ use listing::Listing;
 use rates::Rates;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// Posts checked per source on the very first run.
@@ -162,6 +162,7 @@ async fn evaluate_with_agy(
         return Err(Skip::Rooms);
     }
 
+    let mut text_notes: Vec<String> = Vec::new();
     if let Some(client) = agy {
         if !l.text.trim().is_empty()
             && !filter::is_seeker(&l.text)
@@ -181,6 +182,7 @@ async fn evaluate_with_agy(
                             st.agy_session_started_unix = Some(now);
                         }
                     }
+                    text_notes = res.notes.clone();
                     agy::merge(&mut p, &mut place, &mut phone, res)?;
                 }
                 Err(e) => {
@@ -201,7 +203,16 @@ async fn evaluate_with_agy(
         return Err(Skip::Duplicate);
     }
 
-    // Location & filters confirmed: run photo inspection with live checklist progress.
+    // Location & filters confirmed: geocode house number (if any) and run photo inspection with live checklist.
+    let mut coords = l.coords;
+    if coords.is_none() {
+        if let zone::Place::Street(ref street) = place {
+            if let Some(house) = zone::house_number(&l.text, street, &l.url) {
+                coords = zone::geocode_lviv(http, street, &house).await;
+            }
+        }
+    }
+
     let mut review = None;
     if let Some(client) = agy {
         if !l.photos.is_empty() {
@@ -226,7 +237,16 @@ async fn evaluate_with_agy(
         }
     }
 
-    Ok(l.card_full(&p, &place, phone.as_deref(), rates, review.as_ref()))
+    Ok(l.card_full(
+        &p,
+        &place,
+        phone.as_deref(),
+        rates,
+        review.as_ref(),
+        &text_notes,
+        coords,
+        Some(cfg.filter.max_price_uah),
+    ))
 }
 
 /// Max photos attached to one delivered Telegram album (Gemini inspects up to 10).
@@ -449,7 +469,6 @@ async fn main() -> Result<()> {
             ("status", "Статус бота"),
             ("refresh", "Оголошення за сьогодні"),
             ("price", "Ліміт ціни (грн)"),
-            ("test", "Тест Gemini на останніх 3 постах з ❔"),
             ("start", "Команди бота"),
         ])
         .await
@@ -458,7 +477,7 @@ async fn main() -> Result<()> {
     }
     let refresh = Arc::new(tokio::sync::Notify::new());
     let force_today = Arc::new(AtomicBool::new(false));
-    let test_chat = Arc::new(AtomicI64::new(0));
+    let test_req: Arc<Mutex<Option<(i64, String)>>> = Arc::new(Mutex::new(None));
     let price_changed = Arc::new(tokio::sync::Notify::new());
     let max_price = Arc::new(AtomicU32::new(cfg.filter.max_price_uah));
     tokio::spawn(answer_start(
@@ -466,7 +485,7 @@ async fn main() -> Result<()> {
         chats.clone(),
         refresh.clone(),
         force_today.clone(),
-        test_chat.clone(),
+        test_req.clone(),
         max_price.clone(),
         default_price,
         price_changed.clone(),
@@ -489,13 +508,13 @@ async fn main() -> Result<()> {
                 Err(e) => eprintln!("PrivatBank rates: {e:#}"),
             }
         }
-        let run_test_chat = test_chat.swap(0, Ordering::Relaxed);
-        if run_test_chat != 0 {
+        let run_test = test_req.lock().expect("test lock").take();
+        if let Some((chat, target_url)) = run_test {
             if let Err(e) =
-                run_agy_test(&user, &http, &bot, run_test_chat, &sources, &cfg, rates, &mut st, agy.as_ref()).await
+                run_reply_test(&user, &http, &bot, chat, &target_url, &sources, &cfg, rates, &mut st, agy.as_ref()).await
             {
                 eprintln!("/test: {e:#}");
-                bot.send(run_test_chat, &format!("❌ Помилка /test: {e:#}")).await.ok();
+                bot.send(chat, &format!("❌ Помилка /test: {e:#}")).await.ok();
             }
         }
         let run_today = force_today.swap(false, Ordering::Relaxed);
@@ -585,14 +604,14 @@ fn parse_price_cmd(text: &str) -> PriceCmd {
     }
 }
 
-/// Answer `/status`, `/start`, `/refresh`, `/price`, and `/test` for configured recipients.
+/// Answer `/status`, `/start`, `/refresh`, `/price`, and hidden reply `/test` for configured recipients.
 #[allow(clippy::too_many_arguments)]
 async fn answer_start(
     bot: tg::Bot,
     chats: Vec<i64>,
     refresh: Arc<tokio::sync::Notify>,
     force_today: Arc<AtomicBool>,
-    test_chat: Arc<AtomicI64>,
+    test_req: Arc<Mutex<Option<(i64, String)>>>,
     max_price: Arc<AtomicU32>,
     default_price: u32,
     price_changed: Arc<tokio::sync::Notify>,
@@ -614,12 +633,23 @@ async fn answer_start(
                         refresh.notify_one();
                         bot.send(m.chat.id, "🔄 Перевіряю всі оголошення за сьогодні…").await.ok();
                     } else if text.starts_with("/test") {
-                        if !agy_enabled {
-                            bot.send(m.chat.id, "⚠️ agy-runner вимкнено (перевірте AGY_RUNNER_URL та AGY_RUNNER_TOKEN).").await.ok();
-                        } else {
-                            test_chat.store(m.chat.id, Ordering::Relaxed);
-                            refresh.notify_one();
-                            bot.send(m.chat.id, "🧪 Шукаю останні 3 оголошення з ❔ та перевіряю через Gemini…").await.ok();
+                        let replied = m
+                            .reply_to_message
+                            .as_ref()
+                            .and_then(|r| r.text.as_deref().or(r.caption.as_deref()));
+                        match replied.and_then(extract_card_url) {
+                            Some(url) => {
+                                *test_req.lock().expect("test lock") = Some((m.chat.id, url));
+                                refresh.notify_one();
+                            }
+                            None => {
+                                bot.send(
+                                    m.chat.id,
+                                    "↩️ Зроби Reply на картку оголошення командою /test, щоб переперевірити його.",
+                                )
+                                .await
+                                .ok();
+                            }
                         }
                     } else if text.starts_with("/price") {
                         let reply = match parse_price_cmd(text) {
@@ -653,8 +683,7 @@ async fn answer_start(
                         let help = "👋 Бот оренди квартир у Львові (Франківський р-н).\n\n\
                             /status — статус бота та поточні фільтри\n\
                             /refresh — підтягнути непереглянуті оголошення за сьогодні\n\
-                            /price [сума|reset] — показати або змінити ліміт ціни в грн\n\
-                            /test — перевірити останні 3 оголошення з ❔ через Gemini";
+                            /price [сума|reset] — показати або змінити ліміт ціни в грн";
                         if let Err(e) = bot.send(m.chat.id, help).await {
                             eprintln!("/start reply to {}: {e:#}", m.chat.id);
                         }
@@ -669,143 +698,86 @@ async fn answer_start(
     }
 }
 
-/// Run a live `agy-runner` check on the last 3 recent listings that had undetected `❔` fields,
-/// without mutating `last_seen`/`sent`, and send the results to `chat`.
+/// Extract the listing URL from a bot card (`🔗 <url>`, or first `https://` URL).
+fn extract_card_url(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("🔗") {
+            let url = rest.trim().split_whitespace().next().unwrap_or("");
+            if url.starts_with("http://") || url.starts_with("https://") {
+                return Some(url.to_string());
+            }
+        }
+    }
+    text.split_whitespace()
+        .find(|w| w.starts_with("https://") || w.starts_with("http://"))
+        .map(String::from)
+}
+
+/// Parse `https://t.me/<channel>/<id>` into `(channel, id)`.
+fn parse_tme_post_url(url: &str) -> Option<(&str, i64)> {
+    let rest = url.strip_prefix("https://t.me/")?;
+    let mut parts = rest.split('/');
+    let chan = parts.next().filter(|s| !s.is_empty())?;
+    let id = parts.next()?.parse::<i64>().ok()?;
+    Some((chan, id))
+}
+
+/// Replay the full live pipeline on one replied-to card without mutating `last_seen`/`sent`,
+/// delivering only to the caller's `chat`.
 #[allow(clippy::too_many_arguments)]
-async fn run_agy_test(
+async fn run_reply_test(
     user: &userbot::Userbot,
     http: &reqwest::Client,
     bot: &tg::Bot,
     chat: i64,
+    target_url: &str,
     sources: &[userbot::Source],
     cfg: &config::Config,
     rates: Option<Rates>,
     st: &mut state::State,
     agy: Option<&agy::Client>,
 ) -> Result<()> {
-    const LIMIT: usize = 3;
-    let Some(client) = agy else {
-        bot.send(chat, "⚠️ agy-runner вимкнено.").await?;
-        return Ok(());
-    };
-    let mut exact: Vec<Listing> = Vec::new();
-    let mut fallback: Vec<Listing> = Vec::new();
-    for src in sources {
-        let posts = match user.newest(src, 100).await {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("/test @{}: {e:#}", src.name);
-                continue;
-            }
-        };
-        for l in posts {
-            if l.text.trim().is_empty() || filter::is_seeker(&l.text) {
-                continue;
-            }
-            let p = l.facts.clone().unwrap_or_else(|| parse::parse(&l.text));
-            let place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
-            if p.rented || p.not_flat {
-                continue;
-            }
-            let missing = listing::missing_fields(&p, &place, l.phone.as_deref(), &l.url);
-            if !missing.is_empty() && filter::decide(&l.text, &p, &place, &cfg.filter, rates).is_ok() {
-                exact.push(l);
-                if exact.len() >= LIMIT {
+    let mut found: Option<Listing> = None;
+    if let Some((chan, id)) = parse_tme_post_url(target_url) {
+        if let Some(src) = sources.iter().find(|s| s.name.eq_ignore_ascii_case(chan)) {
+            found = user.fetch_by_id(src, id).await?;
+        }
+    } else if target_url.contains("rieltor.ua") {
+        for page in &cfg.sources.lun {
+            if let Ok(items) = lun::fetch(http, page).await {
+                if let Some(l) = items.into_iter().find(|l| l.url == target_url) {
+                    found = Some(l);
                     break;
                 }
-            } else if fallback.len() < LIMIT
-                && !p.rooms.is_some_and(|r| !cfg.filter.rooms.contains(&r))
-                && agy::should_fallback(&l.text, &p, &place, l.phone.as_deref(), &l.url)
-            {
-                fallback.push(l);
             }
         }
-        if exact.len() >= LIMIT {
-            break;
+    } else {
+        for src in sources {
+            if let Ok(posts) = user.newest(src, 200).await {
+                if let Some(l) = posts.into_iter().find(|l| l.url == target_url) {
+                    found = Some(l);
+                    break;
+                }
+            }
         }
     }
-    let mut picked = exact;
-    for l in fallback {
-        if picked.len() >= LIMIT {
-            break;
-        }
-        picked.push(l);
-    }
-    if picked.is_empty() {
-        bot.send(chat, "🧪 Не знайдено оголошень із ❔ серед останніх повідомлень.").await?;
+    let Some(l) = found else {
+        bot.send(chat, &format!("❌ Не знайшов оригінальний пост для {target_url}")).await?;
         return Ok(());
+    };
+    let mut tmp = state::State::default();
+    tmp.agy_session_id = st.agy_session_id.clone();
+    tmp.agy_session_started_unix = st.agy_session_started_unix;
+    let res = evaluate_with_agy(&l, cfg, rates, &mut tmp, agy, user, http, bot, &[chat]).await;
+    if tmp.agy_session_id != st.agy_session_id {
+        st.agy_session_id = tmp.agy_session_id;
+        st.agy_session_started_unix = tmp.agy_session_started_unix;
+        st.save().ok();
     }
-    let total = picked.len();
-    for (i, l) in picked.into_iter().enumerate() {
-        if i > 0 {
-            tokio::time::sleep(Duration::from_millis(1100)).await;
-        }
-        let mut p = l.facts.clone().unwrap_or_else(|| parse::parse(&l.text));
-        let mut place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
-        let mut phone = l.phone.clone();
-        let missing_before = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
-        let idx = i + 1;
-        let now = now_unix();
-        let reused = agy::active_session(st.agy_session_id.as_deref(), st.agy_session_started_unix, now)
-            .map(str::to_string);
-        let mut progress = Progress::start(
-            bot,
-            &[chat],
-            &format!("/test {idx}/{total} — пост знайдено"),
-            "Перевіряю текст через Gemini…",
-        )
-        .await;
-        let msg = match client.analyze(&l.text, &missing_before, reused.as_deref()).await {
-            Ok((res, conv_id)) => {
-                if reused.is_none() {
-                    if let Some(id) = conv_id {
-                        st.agy_session_id = Some(id);
-                        st.agy_session_started_unix = Some(now);
-                        st.save().ok();
-                    }
-                }
-                match agy::merge(&mut p, &mut place, &mut phone, res) {
-                    Ok(()) => {
-                        let mut review = None;
-                        if !l.photos.is_empty() {
-                            progress.step("Текст перевірено", Some("Завантажую фото…")).await;
-                            let bytes = download_photos(user, http, &l).await;
-                            if !bytes.is_empty() {
-                                progress
-                                    .step(
-                                        &format!("Фото завантажено ({} шт.)", bytes.len()),
-                                        Some("Перевіряю фото через Gemini…"),
-                                    )
-                                    .await;
-                                match client.analyze_photos(&bytes, &l.text).await {
-                                    Ok(r) => {
-                                        progress.step("Перевірка фото завершена", None).await;
-                                        review = Some(r);
-                                    }
-                                    Err(e) => eprintln!("/test photos {}: {e:#}", l.id),
-                                }
-                            }
-                        } else {
-                            progress.step("Текст перевірено", None).await;
-                        }
-                        let missing_after = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
-                        let card = l.card_full(&p, &place, phone.as_deref(), rates, review.as_ref());
-                        format!("🧪 /test {idx}/{total} (❔ {} → {})\n\n{card}", missing_before.len(), missing_after.len())
-                    }
-                    Err(skip) => format!("🧪 /test {idx}/{total} — Gemini відсіяв ({skip:?})\n🔗 {}", l.url),
-                }
-            }
-            Err(e) => {
-                if reused.is_some() {
-                    st.agy_session_id = None;
-                    st.agy_session_started_unix = None;
-                    st.save().ok();
-                }
-                format!("🧪 /test {idx}/{total} — ❌ помилка agy-runner: {e:#}\n🔗 {}", l.url)
-            }
-        };
-        progress.clear().await;
-        bot.send(chat, &msg).await?;
+    match res {
+        Ok(card) => deliver(user, bot, &[chat], &l, &card).await?,
+        Err(skip) => bot.send(chat, &format!("🧪 Перевірка: пост відсіяно ({skip:?})\n🔗 {}", l.url)).await?,
     }
     Ok(())
 }
@@ -950,7 +922,7 @@ async fn check(
 
 #[cfg(test)]
 mod tests {
-    use super::{PriceCmd, format_gap, parse_price_cmd};
+    use super::{PriceCmd, extract_card_url, format_gap, parse_price_cmd, parse_tme_post_url};
 
     #[test]
     fn price_command_parsing() {
@@ -968,5 +940,16 @@ mod tests {
         assert_eq!(format_gap(900), "15m");
         assert_eq!(format_gap(3 * 3600 + 12 * 60), "3h 12m");
         assert_eq!(format_gap(2 * 86400 + 5 * 3600), "2d 5h");
+    }
+
+    #[test]
+    fn reply_card_url_extraction() {
+        let card = "🧢 OLX\n\n🔗 https://www.olx.ua/d/uk/obyavlenie/x.html\n🗺️ https://maps.google.com/?q=49.83,24.00";
+        assert_eq!(
+            extract_card_url(card).as_deref(),
+            Some("https://www.olx.ua/d/uk/obyavlenie/x.html")
+        );
+        assert_eq!(parse_tme_post_url("https://t.me/orendakvartyr_ua/248586"), Some(("orendakvartyr_ua", 248586)));
+        assert_eq!(parse_tme_post_url("https://www.olx.ua/d/x.html"), None);
     }
 }

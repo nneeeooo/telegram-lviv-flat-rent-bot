@@ -25,6 +25,8 @@ pub struct Listing {
     /// Structured sources (LUN) fill these; free-text posts are parsed from `text`.
     pub facts: Option<Parsed>,
     pub place: Option<Place>,
+    /// Exact GPS coordinates `(lat, lon)` when provided by LUN or Nominatim geocoding.
+    pub coords: Option<(f64, f64)>,
     pub phone: Option<String>,
     /// Dedupe key; default is the post text.
     pub key: Option<String>,
@@ -94,6 +96,112 @@ pub fn missing_fields(p: &Parsed, place: &Place, phone: Option<&str>, url: &str)
     out
 }
 
+/// Percent-encode a UTF-8 string for a URL query parameter.
+pub(crate) fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for &b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Google Maps link: exact pin when `(lat, lon)` is known, else street search in Lviv.
+pub fn maps_url(place: &Place, coords: Option<(f64, f64)>) -> Option<String> {
+    if let Some((lat, lon)) = coords {
+        return Some(format!("https://maps.google.com/?q={lat:.6},{lon:.6}"));
+    }
+    match place {
+        Place::Street(s) => Some(format!(
+            "https://www.google.com/maps/search/?api=1&query={}",
+            urlencode(&format!("вул. {s}, Львів"))
+        )),
+        Place::DistrictOnly | Place::Outside => None,
+    }
+}
+
+/// Deterministic 1.0–10.0 flat rating from parsed facts, photo review, warnings, and Gemini notes.
+pub fn score_flat(
+    p: &Parsed,
+    rates: Option<Rates>,
+    max_price_uah: u32,
+    new_account: bool,
+    photos: Option<&PhotoReview>,
+    notes_count: usize,
+) -> f32 {
+    let mut score: f32 = 5.0;
+    if p.heating == Heating::Individual {
+        score += 1.0;
+    }
+    if p.seller == Seller::Owner {
+        score += 1.0;
+    }
+    if let (Some(price), Some(r)) = (p.price, rates) {
+        if max_price_uah > 0 {
+            let ratio = r.to_uah(price) as f32 / max_price_uah as f32;
+            if ratio <= 0.75 {
+                score += 1.0;
+            } else if ratio <= 0.90 {
+                score += 0.5;
+            }
+        }
+    }
+    if let Some(r) = photos {
+        score += match r.remont.as_str() {
+            "novobudova" => 2.0,
+            "norm" => 1.5,
+            "babkin" => -1.5,
+            "vsratyi" => -2.5,
+            _ => 0.0,
+        };
+        score += match r.double_bed.as_str() {
+            "yes" => 1.0,
+            "no" => -2.0,
+            _ => 0.0,
+        };
+        score += match r.bathtub.as_str() {
+            "bathtub" => 1.0,
+            "shower" => -1.5,
+            _ => 0.0,
+        };
+        let missing_rooms = [r.rooms.living_room, r.rooms.bedroom, r.rooms.bathroom, r.rooms.kitchen]
+            .into_iter()
+            .filter(|ok| !ok)
+            .count();
+        score -= (missing_rooms as f32) * 0.3;
+    }
+    score -= ((notes_count as f32) * 0.5).min(1.5);
+    if new_account {
+        score -= 2.0;
+    }
+    if photos.is_some_and(|r| r.internet_photo) {
+        score = (score - 3.0).min(3.0);
+    }
+    (score.clamp(1.0, 10.0) * 10.0).round() / 10.0
+}
+
+fn merge_notes(text_notes: &[String], photos: Option<&PhotoReview>) -> Vec<String> {
+    let mut out = Vec::new();
+    let iter = text_notes.iter().chain(photos.into_iter().flat_map(|r| r.notes.iter()));
+    for note in iter {
+        let trimmed = note.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let norm = crate::parse::normalize(trimmed);
+        if !out.iter().any(|existing: &String| crate::parse::normalize(existing) == norm) {
+            out.push(trimmed.to_string());
+            if out.len() >= 4 {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// 25000 -> "25 000".
 fn thousands(n: u32) -> String {
     let s = n.to_string();
@@ -127,9 +235,10 @@ impl Listing {
     /// ❔ не вказано: опалення
     /// ```
     pub fn card(&self, p: &Parsed, place: &Place, rates: Option<Rates>) -> String {
-        self.card_full(p, place, self.phone.as_deref(), rates, None)
+        self.card_full(p, place, self.phone.as_deref(), rates, None, &[], self.coords, None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn card_full(
         &self,
         p: &Parsed,
@@ -137,6 +246,9 @@ impl Listing {
         phone: Option<&str>,
         rates: Option<Rates>,
         photos: Option<&PhotoReview>,
+        text_notes: &[String],
+        coords: Option<(f64, f64)>,
+        max_price_uah: Option<u32>,
     ) -> String {
         let (mut warnings, mut head, mut flat, mut review, mut contact, mut room_lines, mut gemini_notes) = (
             Vec::new(),
@@ -148,11 +260,12 @@ impl Listing {
             Vec::new(),
         );
         let mut missing = Vec::new();
+        let new_acc = is_new_account(&self.url, &self.text);
 
         if photos.is_some_and(|r| r.internet_photo) {
             warnings.push("🚨 КАРТИНКА З ІНТЕРНЕТУ".to_string());
         }
-        if is_new_account(&self.url, &self.text) {
+        if new_acc {
             warnings.push("⚠️ підозрілий акаунт: щойно створений (можливо шахраї)".to_string());
         }
 
@@ -237,12 +350,13 @@ impl Listing {
             if room_count >= 3 {
                 room_lines.push(mark(r.rooms.third_room, "Третя кімната"));
             }
+        }
 
-            if !r.notes.is_empty() {
-                gemini_notes.push("🤖 Gemini каже:".to_string());
-                for (i, note) in r.notes.iter().enumerate() {
-                    gemini_notes.push(format!("{}) {}", i + 1, note.trim()));
-                }
+        let merged_notes = merge_notes(text_notes, photos);
+        if !merged_notes.is_empty() {
+            gemini_notes.push("🤖 Gemini каже:".to_string());
+            for (i, note) in merged_notes.iter().enumerate() {
+                gemini_notes.push(format!("{}) {note}", i + 1));
             }
         }
 
@@ -259,10 +373,24 @@ impl Listing {
         }
 
         contact.push(format!("🔗 {}", self.url));
+        if let Some(map) = maps_url(place, coords) {
+            contact.push(format!("🗺️ {map}"));
+        }
         contact.extend(missing.into_iter().map(String::from));
 
-        let source: Vec<String> = [self.source].into_iter().filter(|s| !s.is_empty()).map(String::from).collect();
-        [source, warnings, head, flat, review, contact, room_lines, gemini_notes]
+        let mut source: Vec<String> = Vec::new();
+        let rating = max_price_uah.map(|cap| {
+            let s = score_flat(p, rates, cap, new_acc, photos, merged_notes.len());
+            let dot = if s >= 7.5 { "🟢" } else if s >= 5.0 { "🟡" } else { "🔴" };
+            format!("{dot} {s:.1}/10")
+        });
+        match (self.source.is_empty(), rating) {
+            (false, Some(r)) => source.push(format!("{} · {r}", self.source)),
+            (false, None) => source.push(self.source.to_string()),
+            (true, Some(r)) => source.push(r),
+            (true, None) => {}
+        }
+        [source, warnings, head, flat, review, room_lines, gemini_notes, contact]
             .into_iter()
             .filter(|b| !b.is_empty())
             .map(|b| b.join("\n"))
@@ -292,7 +420,8 @@ mod tests {
             card,
             "💰 550 $ ≈ 24 750 грн\n📍 вул. Євгена Коновальця · Франківський р-н\n\n\
              🏠 2 кімн. · 47 м²\n🪜 поверх 6 з 9\n🔥 індивідуальне опалення\n\n\
-             👤 власник\n📞 +380971312911\n🔗 https://t.me/c/7"
+             👤 власник\n📞 +380971312911\n🔗 https://t.me/c/7\n\
+             🗺️ https://www.google.com/maps/search/?api=1&query=%D0%B2%D1%83%D0%BB.+%D0%84%D0%B2%D0%B3%D0%B5%D0%BD%D0%B0+%D0%9A%D0%BE%D0%BD%D0%BE%D0%B2%D0%B0%D0%BB%D1%8C%D1%86%D1%8F%2C+%D0%9B%D1%8C%D0%B2%D1%96%D0%B2"
         );
     }
 
@@ -303,12 +432,11 @@ mod tests {
                     Поверх — 5 з 5\n\n🐾 БЕЗ тварин\n🔥 електроопалення\n🧺 пральна машина\n\nРієлтор\nOLX";
         let l = Listing { id: 1, url: "https://www.olx.ua/d/uk/obyavlenie/x.html".into(), text: text.into(), ..Default::default() };
         let card = l.card(&parse(text), &place(text), Some(Rates { usd: 45.0, eur: 50.0 }));
-        assert_eq!(
-            card,
+        assert!(card.starts_with(
             "💰 450 $ ≈ 20 250 грн\n📍 вул. Героїв УПА · Франківський р-н\n\n\
              🏠 1 кімн. · 20 м²\n🪜 поверх 5 з 5\n🔥 індивідуальне опалення\n\n\
-             🤝 рієлтор\n🔗 https://www.olx.ua/d/uk/obyavlenie/x.html"
-        );
+             🤝 рієлтор\n🔗 https://www.olx.ua/d/uk/obyavlenie/x.html\n🗺️ https://www.google.com/maps/search/"
+        ));
     }
 
     #[test]
@@ -358,12 +486,27 @@ mod tests {
             },
             notes: vec!["Видно цвіль у ванній".into()],
         };
-        let card = l.card_full(&parse(text), &place(text), None, None, Some(&review));
-        assert!(card.starts_with("🧢 OLX\n\n🚨 КАРТИНКА З ІНТЕРНЕТУ\n⚠️ підозрілий акаунт"));
+        let text_notes = vec!["Лише для дівчини".into(), "Видно цвіль у ванній".into()];
+        let card = l.card_full(
+            &parse(text),
+            &place(text),
+            None,
+            None,
+            Some(&review),
+            &text_notes,
+            Some((49.830000, 24.004000)),
+            Some(25000),
+        );
+        assert!(card.starts_with("🧢 OLX · 🔴 "));
+        assert!(card.contains("\n\n🚨 КАРТИНКА З ІНТЕРНЕТУ\n⚠️ підозрілий акаунт"));
         assert!(card.contains("🛠 Бабкин ремонт\n✅ Двоспальне ліжко\n🚩 Душ (немає ванни)"));
+        assert!(card.contains("🗺️ https://maps.google.com/?q=49.830000,24.004000"));
         assert!(card.contains("📸 Фото кімнат:\n✅ Вітальня\n✅ Спальня\n✅ Ванна\n✅ Кухня\n❔ Балкон"));
         assert!(!card.contains("Друга кімната"));
-        assert!(card.ends_with("🤖 Gemini каже:\n1) Видно цвіль у ванній"));
+        // Deduplicates identical note across text & photo review, and contact/link sits at the very bottom.
+        assert!(card.contains("🤖 Gemini каже:\n1) Лише для дівчини\n2) Видно цвіль у ванній"));
+        assert!(card.contains("🔗 https://www.olx.ua/d/uk/obyavlenie/x.html\n🗺️ https://maps.google.com/?q=49.830000,24.004000"));
+        assert!(card.find("🤖 Gemini каже:").unwrap() < card.find("🔗 https://www.olx.ua").unwrap());
         assert!(!card.contains("перевірено Gemini"));
     }
 }

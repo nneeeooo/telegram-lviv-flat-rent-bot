@@ -145,6 +145,10 @@ fn listing(c: Card) -> Listing {
             _ => Place::Outside,
         },
     };
+    let coords = match c.location.as_deref() {
+        Some([lon, lat]) => Some((*lat, *lon)),
+        _ => None,
+    };
     let url = c.url_raw.unwrap_or_else(|| "https://lun.ua/".into());
     Listing {
         id: c.id,
@@ -162,6 +166,7 @@ fn listing(c: Card) -> Listing {
         send_album: true,
         facts: Some(facts),
         place: Some(place),
+        coords,
         phone: c.phones.unwrap_or_default().first().map(|p| format!("+{}", p.trim_start_matches('+'))),
         // The same flat on several sites shares a group.
         key: Some(format!("lun:{}", c.group_id.map(|g| g.to_string().trim_matches('"').to_string()).unwrap_or_else(|| c.id.to_string()))),
