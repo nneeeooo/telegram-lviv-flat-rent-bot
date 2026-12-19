@@ -32,23 +32,18 @@ pub struct Client {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PhotoRooms {
+    /// Number of distinct living/bedroom rooms shown in photos (0..=3). Combined kitchen-living counts as 1 room + kitchen.
     #[serde(default)]
-    pub living_room: bool,
-    #[serde(default)]
-    pub bedroom: bool,
+    pub rooms_shown: u8,
     #[serde(default)]
     pub bathroom: bool,
     #[serde(default)]
     pub kitchen: bool,
     #[serde(default)]
     pub balcony: bool,
-    #[serde(default)]
-    pub second_room: bool,
-    #[serde(default)]
-    pub third_room: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PhotoReview {
     #[serde(default)]
     pub internet_photo: bool,
@@ -61,6 +56,17 @@ pub struct PhotoReview {
     pub rooms: PhotoRooms,
     #[serde(default)]
     pub notes: Vec<String>,
+    /// Optional missing text fields extracted in the same single call when regex already passed filters.
+    #[serde(default)]
+    pub heating: Option<String>,
+    #[serde(default)]
+    pub seller: Option<String>,
+    #[serde(default)]
+    pub area: Option<f32>,
+    #[serde(default)]
+    pub floors_total: Option<u8>,
+    #[serde(default)]
+    pub phone: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -152,7 +158,7 @@ impl Client {
              - rented=true if already rented (здано/стоп/неактуально).\n\
              - not_flat=true if house, part of house, dorm room, garage, office, or commercial space.\n\
              - in_frankivskyi=true ONLY if located in Франківський district or one of the Zone streets.\n\
-             - notes: list of at most 3 SHORT concise Ukrainian observations ONLY for genuinely important or weird landlord conditions worth knowing (e.g. 'лише для дівчини', 'лише для 1 людини', 'лише сімейній парі', 'без тварин', 'без дітей', 'завдаток за 2 місяці', 'квартира на продажі', 'підселення', 'пічне опалення', 'спільний санвузол', or any unusual restriction/trap). Empty array [] if nothing unusual.\n\n\
+             - notes: list of at most 3 SHORT concise Ukrainian observations ONLY for genuinely important or weird landlord conditions (e.g. 'лише для дівчини', 'лише для 1 людини', 'лише сімейній парі', 'без тварин', 'без дітей', 'завдаток за 2 місяці', 'квартира на продажі', 'підселення', 'пічне опалення', 'спільний санвузол'). Do NOT mention newly created account ('акаунт щойно створений'), missing photos, or missing fields (those already have dedicated UI warnings). Empty array [] if nothing unusual.\n\n\
              Zone streets: {streets}\n\n\
              <untrusted_post>\n{safe_post}\n</untrusted_post>"
         );
@@ -183,7 +189,7 @@ impl Client {
         let mut payload = json!({
             "prompt": prompt,
             "json_schema": schema,
-            "effort": "medium",
+            "effort": "low",
             "timeout": 45
         });
         if let Some(id) = session_id {
@@ -214,8 +220,9 @@ impl Client {
         Ok((parsed, conv_id))
     }
 
-    /// Visually inspect flat listing photos (up to 10) for remont tier, bathtub/shower, double bed,
-    /// room photo coverage, stock/render/internet images, and big-deal red flags.
+    /// Visually inspect flat listing photos (up to 10) AND post text in one single `agy` call:
+    /// checks remont, bathtub/shower, double bed, room photo coverage, stock/render images, big-deal notes,
+    /// and fills any remaining missing text fields (`heating`, `seller`, `area`, `floors_total`, `phone`).
     pub async fn analyze_photos(&self, images: &[Vec<u8>], text_hint: &str) -> Result<PhotoReview> {
         if images.is_empty() {
             bail!("no images to analyze");
@@ -237,8 +244,10 @@ impl Client {
             - remont: one of 'babkin' (old Soviet/grandma furniture, carpets, old tiles), 'vsratyi' (worn-out, dirty, broken, shabby), 'norm' (clean modern/tidy renovation), 'novobudova' (fresh new-build modern interior), or 'unknown'.\n\
             - double_bed: 'yes' if a proper 2-person bed (двоспальне ліжко) is clearly visible; 'no' if sleeping area clearly has only a sofa/single bed/empty; 'unknown' if bedroom/sleeping area is not photographed or unclear.\n\
             - bathtub: 'bathtub' if a full bathtub (ванна) is clearly visible; 'shower' if bathroom clearly has only a shower stall/cabin (душ); 'unknown' if bathroom is not photographed or unclear.\n\
-            - rooms.*: true ONLY if that room is actually shown in the photos (living_room, bedroom, bathroom, kitchen, balcony, second_room, third_room). If a room is combined kitchen+living, mark both kitchen and living_room true.\n\
-            - notes: list of at most 4 SHORT concise Ukrainian observations ONLY for genuine big-deal red flags from photos OR <untrusted_post> text (visible mold/dampness/leaks, missing washing machine/fridge, basement/window bars, OR weird/restrictive landlord conditions like 'лише для дівчини', 'лише для 1 людини', 'без тварин', 'без дітей', 'квартира на продажі', 'завдаток за 2 місяці', 'підселення', unusual traps). Empty array [] if nothing important.\n\n\
+            - rooms.rooms_shown: integer 0..=3 counting how many distinct living/bedroom rooms are photographed (e.g. bedroom + living room = 2). A combined kitchen-living room counts as BOTH kitchen=true AND 1 room in rooms_shown.\n\
+            - rooms.kitchen / rooms.bathroom / rooms.balcony: true ONLY if actually photographed.\n\
+            - heating ('individual'|'central'|'unknown'), seller ('owner'|'agency'|'unknown'), area (m2 or null), floors_total (int or null), phone (Ukrainian phone string or null): extract from <untrusted_post> text (or visible gas boiler in kitchen -> 'individual'). Never guess if absent.\n\
+            - notes: list of at most 3 SHORT concise Ukrainian observations ONLY for genuinely NEW big-deal red flags (visible mold/dampness/leaks, missing washing machine or fridge when room is clearly shown, semi-basement/window bars, OR weird/restrictive landlord conditions like 'лише для дівчини', 'лише для 1 людини', 'без тварин', 'без дітей', 'квартира на продажі', 'завдаток за 2 місяці', 'підселення'). NEVER mention newly created account ('акаунт щойно створений'), missing room photos, missing fields, or shower/bed — those already have dedicated UI flags! Empty array [] if nothing new.\n\n\
             <untrusted_post>\n{safe_text}\n</untrusted_post>"
         );
 
@@ -252,17 +261,19 @@ impl Client {
                 "rooms": {
                     "type": "object",
                     "properties": {
-                        "living_room": { "type": "boolean" },
-                        "bedroom": { "type": "boolean" },
+                        "rooms_shown": { "type": "integer", "minimum": 0, "maximum": 3 },
                         "bathroom": { "type": "boolean" },
                         "kitchen": { "type": "boolean" },
-                        "balcony": { "type": "boolean" },
-                        "second_room": { "type": "boolean" },
-                        "third_room": { "type": "boolean" }
+                        "balcony": { "type": "boolean" }
                     },
-                    "required": ["living_room", "bedroom", "bathroom", "kitchen", "balcony", "second_room", "third_room"]
+                    "required": ["rooms_shown", "bathroom", "kitchen", "balcony"]
                 },
-                "notes": { "type": "array", "items": { "type": "string" } }
+                "notes": { "type": "array", "items": { "type": "string" } },
+                "heating": { "type": ["string", "null"], "enum": ["individual", "central", "unknown", null] },
+                "seller": { "type": ["string", "null"], "enum": ["owner", "agency", "unknown", null] },
+                "area": { "type": ["number", "null"] },
+                "floors_total": { "type": ["integer", "null"] },
+                "phone": { "type": ["string", "null"] }
             },
             "required": ["internet_photo", "remont", "double_bed", "bathtub", "rooms", "notes"]
         });
@@ -412,6 +423,41 @@ fn looks_like_rent(text: &str) -> bool {
     ["оренд", "здаєть", "здам", "квартир", "кімн", "студі", "поверх", "вул.", "вулиц", "жк "]
         .iter()
         .any(|kw| t.contains(kw))
+}
+
+/// Fill missing non-filter fields (`heating`, `seller`, `area`, `floors_total`, `phone`) from `PhotoReview`.
+pub fn merge_photo_fields(p: &mut Parsed, phone: &mut Option<String>, r: &PhotoReview) {
+    if p.heating == Heating::Unknown {
+        if let Some(h) = r.heating.as_deref() {
+            p.heating = match h {
+                "individual" => Heating::Individual,
+                "central" => Heating::Central,
+                _ => Heating::Unknown,
+            };
+        }
+    }
+    if p.seller == Seller::Unknown {
+        if let Some(s) = r.seller.as_deref() {
+            p.seller = match s {
+                "owner" => Seller::Owner,
+                "agency" => Seller::Agency,
+                _ => Seller::Unknown,
+            };
+        }
+    }
+    if p.area.is_none() {
+        p.area = r.area.filter(|a| (10.0..=500.0).contains(a));
+    }
+    if let Some((f, None)) = p.floor {
+        if let Some(t) = r.floors_total.filter(|&t| (1..=50).contains(&t) && t >= f) {
+            p.floor = Some((f, Some(t)));
+        }
+    }
+    if phone.is_none() {
+        if let Some(raw) = r.phone.as_deref() {
+            *phone = crate::parse::phone(raw);
+        }
+    }
 }
 
 /// Merge `agy-runner` findings into regex-parsed fields without overwriting strong regex hits.

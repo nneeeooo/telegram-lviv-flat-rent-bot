@@ -163,8 +163,13 @@ async fn evaluate_with_agy(
     }
 
     let mut text_notes: Vec<String> = Vec::new();
+    let regex_passes = filter::decide(&l.text, &p, &place, &cfg.filter, rates).is_ok();
+    // When regex already passed AND the flat has photos, skip the separate text agy call:
+    // analyze_photos() will fill remaining missing fields + inspect photos in one single call.
+    let need_text_agy = !(regex_passes && !l.photos.is_empty());
     if let Some(client) = agy {
-        if !l.text.trim().is_empty()
+        if need_text_agy
+            && !l.text.trim().is_empty()
             && !filter::is_seeker(&l.text)
             && !p.rented
             && !p.not_flat
@@ -227,6 +232,7 @@ async fn evaluate_with_agy(
                     .await;
                 match client.analyze_photos(&bytes, &l.text).await {
                     Ok(r) => {
+                        agy::merge_photo_fields(&mut p, &mut phone, &r);
                         progress.step("Перевірка фото завершена", None).await;
                         review = Some(r);
                     }
@@ -485,7 +491,7 @@ async fn main() -> Result<()> {
     }
     let refresh = Arc::new(tokio::sync::Notify::new());
     let force_today = Arc::new(AtomicBool::new(false));
-    let test_req: Arc<Mutex<Option<(i64, String)>>> = Arc::new(Mutex::new(None));
+    let test_req: Arc<Mutex<Option<(i64, String, Option<i64>)>>> = Arc::new(Mutex::new(None));
     let price_changed = Arc::new(tokio::sync::Notify::new());
     let max_price = Arc::new(AtomicU32::new(cfg.filter.max_price_uah));
     tokio::spawn(answer_start(
@@ -517,10 +523,11 @@ async fn main() -> Result<()> {
             }
         }
         let run_test = test_req.lock().expect("test lock").take();
-        if let Some((chat, target_url)) = run_test {
-            if let Err(e) =
-                run_reply_test(&user, &http, &bot, chat, &target_url, &sources, &cfg, rates, &mut st, agy.as_ref()).await
-            {
+        if let Some((chat, target_url, ack_id)) = run_test {
+            let res =
+                run_reply_test(&user, &http, &bot, chat, &target_url, ack_id, &sources, &cfg, rates, &mut st, agy.as_ref())
+                    .await;
+            if let Err(e) = res {
                 eprintln!("/test: {e:#}");
                 bot.send(chat, &format!("❌ Помилка /test: {e:#}")).await.ok();
             }
@@ -619,7 +626,7 @@ async fn answer_start(
     chats: Vec<i64>,
     refresh: Arc<tokio::sync::Notify>,
     force_today: Arc<AtomicBool>,
-    test_req: Arc<Mutex<Option<(i64, String)>>>,
+    test_req: Arc<Mutex<Option<(i64, String, Option<i64>)>>>,
     max_price: Arc<AtomicU32>,
     default_price: u32,
     price_changed: Arc<tokio::sync::Notify>,
@@ -649,7 +656,8 @@ async fn answer_start(
                         });
                         match url {
                             Some(url) => {
-                                *test_req.lock().expect("test lock") = Some((m.chat.id, url));
+                                let ack_id = bot.send_id(m.chat.id, "🧪 Отримав запит /test, шукаю пост…").await.ok();
+                                *test_req.lock().expect("test lock") = Some((m.chat.id, url, ack_id));
                                 refresh.notify_one();
                             }
                             None => {
@@ -742,6 +750,7 @@ async fn run_reply_test(
     bot: &tg::Bot,
     chat: i64,
     target_url: &str,
+    ack_id: Option<i64>,
     sources: &[userbot::Source],
     cfg: &config::Config,
     rates: Option<Rates>,
@@ -769,6 +778,9 @@ async fn run_reply_test(
                 break;
             }
         }
+    }
+    if let Some(id) = ack_id {
+        bot.delete(chat, id).await.ok();
     }
     let Some(l) = found else {
         bot.send(chat, &format!("❌ Не знайшов оригінальний пост для {target_url}")).await?;

@@ -164,10 +164,10 @@ pub fn score_flat(
             "shower" => -1.5,
             _ => 0.0,
         };
-        let missing_rooms = [r.rooms.living_room, r.rooms.bedroom, r.rooms.bathroom, r.rooms.kitchen]
-            .into_iter()
-            .filter(|ok| !ok)
-            .count();
+        let expected_rooms = p.rooms.unwrap_or(1).clamp(1, 3);
+        let missing_rooms = (expected_rooms.saturating_sub(r.rooms.rooms_shown) as usize)
+            + usize::from(!r.rooms.kitchen)
+            + usize::from(!r.rooms.bathroom);
         score -= (missing_rooms as f32) * 0.3;
     }
     score -= ((notes_count as f32) * 0.5).min(1.5);
@@ -180,18 +180,41 @@ pub fn score_flat(
     (score.clamp(1.0, 10.0) * 10.0).round() / 10.0
 }
 
+fn is_redundant_note(norm: &str) -> bool {
+    [
+        "щойно створен",
+        "новий акаунт",
+        "новий аккаунт",
+        "немає фото",
+        "відсутні фото",
+        "відсутнє фото",
+        "фото санвузл",
+        "фото ванн",
+        "фото кухн",
+    ]
+    .iter()
+    .any(|kw| norm.contains(kw))
+}
+
 fn merge_notes(text_notes: &[String], photos: Option<&PhotoReview>) -> Vec<String> {
     let mut out = Vec::new();
-    let iter = text_notes.iter().chain(photos.into_iter().flat_map(|r| r.notes.iter()));
-    for note in iter {
+    // When photo review ran, it already read the full post text: use its notes alone to avoid duplicates.
+    let source: &[String] = match photos {
+        Some(r) => &r.notes,
+        None => text_notes,
+    };
+    for note in source {
         let trimmed = note.trim();
         if trimmed.is_empty() {
             continue;
         }
         let norm = crate::parse::normalize(trimmed);
+        if is_redundant_note(&norm) {
+            continue;
+        }
         if !out.iter().any(|existing: &String| crate::parse::normalize(existing) == norm) {
             out.push(trimmed.to_string());
-            if out.len() >= 4 {
+            if out.len() >= 3 {
                 break;
             }
         }
@@ -358,18 +381,19 @@ impl Listing {
 
             let mark = |ok: bool, name: &str| format!("{} {name}", if ok { "✅" } else { "❔" });
             room_lines.push("📸 Фото кімнат:".to_string());
-            room_lines.push(mark(r.rooms.living_room, "Вітальня"));
-            room_lines.push(mark(r.rooms.bedroom, "Спальня"));
-            room_lines.push(mark(r.rooms.bathroom, "Ванна"));
-            room_lines.push(mark(r.rooms.kitchen, "Кухня"));
-            room_lines.push(mark(r.rooms.balcony, "Балкон"));
             let room_count = p.rooms.unwrap_or(1);
-            if room_count >= 2 {
-                room_lines.push(mark(r.rooms.second_room, "Друга кімната"));
+            if room_count <= 1 {
+                room_lines.push(mark(r.rooms.rooms_shown >= 1, "Кімната"));
+            } else {
+                room_lines.push(mark(r.rooms.rooms_shown >= 1, "Кімната 1"));
+                room_lines.push(mark(r.rooms.rooms_shown >= 2, "Кімната 2"));
+                if room_count >= 3 {
+                    room_lines.push(mark(r.rooms.rooms_shown >= 3, "Кімната 3"));
+                }
             }
-            if room_count >= 3 {
-                room_lines.push(mark(r.rooms.third_room, "Третя кімната"));
-            }
+            room_lines.push(mark(r.rooms.kitchen, "Кухня"));
+            room_lines.push(mark(r.rooms.bathroom, "Ванна"));
+            room_lines.push(mark(r.rooms.balcony, "Балкон"));
         }
 
         let merged_notes = merge_notes(text_notes, photos);
@@ -494,17 +518,23 @@ mod tests {
             double_bed: "yes".into(),
             bathtub: "shower".into(),
             rooms: PhotoRooms {
-                living_room: true,
-                bedroom: true,
+                rooms_shown: 1,
                 bathroom: true,
                 kitchen: true,
                 balcony: false,
-                second_room: false,
-                third_room: false,
             },
-            notes: vec!["Видно цвіль у ванній".into()],
+            notes: vec![
+                "Підозра на фейк: акаунт щойно створений".into(),
+                "Немає фото санвузла".into(),
+                "Видно цвіль у ванній".into(),
+            ],
+            heating: None,
+            seller: None,
+            area: None,
+            floors_total: None,
+            phone: None,
         };
-        let text_notes = vec!["Лише для дівчини".into(), "Видно цвіль у ванній".into()];
+        let text_notes = vec!["Підозра на фейк (щойно створений акаунт)".into()];
         let card = l.card_full(
             &parse(text),
             &place(text),
@@ -518,9 +548,11 @@ mod tests {
         assert!(card.starts_with("🧢 OLX · 🔴 "));
         assert!(card.contains("\n\n🚨 КАРТИНКА З ІНТЕРНЕТУ\n⚠️ підозрілий акаунт"));
         assert!(card.contains("🛠 Бабкин ремонт\n✅ Двоспальне ліжко\n🚩 Душ (немає ванни)"));
-        assert!(card.contains("📸 Фото кімнат:\n✅ Вітальня\n✅ Спальня\n✅ Ванна\n✅ Кухня\n❔ Балкон"));
-        assert!(!card.contains("Друга кімната"));
-        assert!(card.contains("🤖 Gemini каже:\n1) Лише для дівчини\n2) Видно цвіль у ванній"));
+        assert!(card.contains("📸 Фото кімнат:\n✅ Кімната\n✅ Кухня\n✅ Ванна\n❔ Балкон"));
+        assert!(!card.contains("Кімната 2"));
+        // Redundant new-account & missing-photo notes are filtered; only real note survives.
+        assert!(card.contains("🤖 Gemini каже:\n1) Видно цвіль у ванній"));
+        assert!(!card.contains("Немає фото санвузла"));
         assert!(!card.contains("перевірено Gemini"));
         let btns = l.buttons(&place(text), Some((49.830000, 24.004000)));
         assert_eq!(btns[0], ("🧢 OLX".into(), "https://www.olx.ua/d/uk/obyavlenie/x.html".into()));
