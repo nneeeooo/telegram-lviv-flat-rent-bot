@@ -16,6 +16,7 @@ struct Resp {
     ok: bool,
     description: Option<String>,
     parameters: Option<RespParams>,
+    result: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -68,13 +69,32 @@ impl Bot {
 
     /// Text message; Telegram shows the link preview of the first URL.
     pub async fn send(&self, chat: i64, text: &str) -> Result<()> {
-        self.call("sendMessage", Body::Json(json!({"chat_id": chat, "text": text}))).await
+        self.call("sendMessage", Body::Json(json!({"chat_id": chat, "text": text}))).await.map(|_| ())
+    }
+
+    /// Send a text message and return its `message_id` (for live progress edits).
+    pub async fn send_id(&self, chat: i64, text: &str) -> Result<i64> {
+        let res = self.call("sendMessage", Body::Json(json!({"chat_id": chat, "text": text}))).await?;
+        res.and_then(|v| v["message_id"].as_i64())
+            .ok_or_else(|| anyhow::anyhow!("sendMessage: missing message_id"))
+    }
+
+    pub async fn edit(&self, chat: i64, msg_id: i64, text: &str) -> Result<()> {
+        self.call("editMessageText", Body::Json(json!({"chat_id": chat, "message_id": msg_id, "text": text})))
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn delete(&self, chat: i64, msg_id: i64) -> Result<()> {
+        self.call("deleteMessage", Body::Json(json!({"chat_id": chat, "message_id": msg_id})))
+            .await
+            .map(|_| ())
     }
 
     /// Command menu shown by Telegram's menu button.
     pub async fn set_commands(&self, cmds: &[(&str, &str)]) -> Result<()> {
         let list: Vec<serde_json::Value> = cmds.iter().map(|(c, d)| json!({"command": c, "description": d})).collect();
-        self.call("setMyCommands", Body::Json(json!({"commands": list}))).await
+        self.call("setMyCommands", Body::Json(json!({"commands": list}))).await.map(|_| ())
     }
 
     /// Long-poll for messages sent to the bot (waits up to 50 s; the HTTP timeout is 60 s).
@@ -96,11 +116,11 @@ impl Bot {
     /// One photo or an album (2..=10) with `caption` under it.
     pub async fn send_photos(&self, chat: i64, caption: &str, photos: &[PhotoData]) -> Result<()> {
         let method = if photos.len() == 1 { "sendPhoto" } else { "sendMediaGroup" };
-        self.call(method, Body::Photos { chat, caption, photos }).await
+        self.call(method, Body::Photos { chat, caption, photos }).await.map(|_| ())
     }
 
     /// POST a method; on 429 waits `retry_after` once and retries.
-    async fn call(&self, method: &str, body: Body<'_>) -> Result<()> {
+    async fn call(&self, method: &str, body: Body<'_>) -> Result<Option<serde_json::Value>> {
         for _ in 0..2 {
             let req = self.http.post(format!("{}/{method}", self.base));
             let req = match &body {
@@ -109,7 +129,7 @@ impl Bot {
             };
             let r: Resp = req.send().await?.json().await?;
             if r.ok {
-                return Ok(());
+                return Ok(r.result);
             }
             match r.parameters.and_then(|p| p.retry_after) {
                 Some(s) => tokio::time::sleep(Duration::from_secs(s)).await,

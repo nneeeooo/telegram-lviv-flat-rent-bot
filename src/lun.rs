@@ -12,8 +12,8 @@ use regex::Regex;
 use serde::Deserialize;
 use std::sync::LazyLock;
 
-/// Photos per flat, as for bot sources.
-const MAX_PHOTOS: usize = 5;
+/// Photos collected per flat (up to 10 for Gemini inspection; delivery sends up to 5).
+const MAX_PHOTOS: usize = 10;
 const IMAGE_BASE: &str = "https://market-images.lunstatic.net/lun-ua/1200/1200/images/";
 
 #[derive(Deserialize, Debug)]
@@ -63,7 +63,7 @@ static PUSH: LazyLock<Regex> =
 pub async fn fetch(http: &reqwest::Client, page: &str) -> Result<Vec<Listing>> {
     let html = http
         .get(page)
-        .header("User-Agent", "telegram-lviv-flat-rent-bot (personal, polls every 5 min)")
+        .header("User-Agent", "telegram-lviv-flat-rent-bot (personal, polls every 1 min)")
         .send()
         .await?
         .error_for_status()?
@@ -85,8 +85,12 @@ fn cards(html: &str) -> Result<Vec<Card>> {
     for c in PUSH.captures_iter(html) {
         payload.push_str(&serde_json::from_str::<String>(&c[1])?);
     }
-    let at = payload.find(r#""realties":{"cards":"#).context("LUN: no cards on page (layout changed?)")?;
-    let start = at + payload[at..].find('[').context("LUN: cards array")?;
+    let realties = payload.find(r#""realties":{"#).context("LUN: no realties on page (layout changed?)")?;
+    let cards_key = realties
+        + payload[realties..]
+            .find(r#""cards":["#)
+            .context("LUN: no cards on page (layout changed?)")?;
+    let start = cards_key + r#""cards":"#.len();
     // Parse just the first JSON value after `"cards":` and ignore the rest of the payload.
     let mut de = serde_json::Deserializer::from_str(&payload[start..]).into_iter::<Vec<serde_json::Value>>();
     let raw = de.next().context("LUN: empty cards")?.context("LUN: cards JSON")?;
@@ -155,6 +159,7 @@ fn listing(c: Card) -> Listing {
             .take(MAX_PHOTOS)
             .map(|id| Photo::Url(format!("{IMAGE_BASE}{id}.jpg")))
             .collect(),
+        send_album: true,
         facts: Some(facts),
         place: Some(place),
         phone: c.phones.unwrap_or_default().first().map(|p| format!("+{}", p.trim_start_matches('+'))),
@@ -214,5 +219,14 @@ mod tests {
         // A listed street, but the far south end, outside the zone.
         assert_eq!(l[1].place, Some(Place::Outside));
         assert_eq!(l[1].source, "🦊 LUN");
+    }
+
+    #[test]
+    fn parses_cards_with_prefix_fields_inside_realties() {
+        let payload = r#"31:["$","$L65",null,{"realties":{"residentialComplexCards":[],"totalResidentialComplexGroupedCount":0,"cards":[{"id":4731791947,"urlRaw":"https://rieltor.ua/lvov/flats-rent/view/13321066/","price":550,"currency":"usd","roomCount":1,"site":{"internalName":"rieltor.ua"}}]}}]"#;
+        let html = format!("<script>self.__next_f.push([1,{}])</script>", serde_json::to_string(payload).unwrap());
+        let parsed = cards(&html).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, 4731791947);
     }
 }

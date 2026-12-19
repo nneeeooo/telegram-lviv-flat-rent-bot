@@ -211,8 +211,8 @@ impl Userbot {
     }
 }
 
-/// Photos sent per flat (an album holds up to 10; 5 keep traffic low).
-pub const MAX_PHOTOS: usize = 5;
+/// Photos collected per flat (up to full Telegram album of 10 for Gemini inspection; delivery sends up to 5).
+pub const MAX_PHOTOS: usize = 10;
 
 /// Telegram sends an album as one message per photo sharing a `grouped_id`; the caption sits on the
 /// lowest id. Reading newest first, the bare photos come before their caption: park them until it arrives.
@@ -226,16 +226,15 @@ impl Albums {
         if m.outgoing() {
             return None;
         }
-        // Channel posts get Telegram's link preview instead; photos only for bot chats.
-        if src.is_channel {
-            return Some(src.listing(m, Vec::new()));
-        }
         let photo = match m.media() {
             Some(Media::Photo(p)) => Some(p),
             _ => None,
         };
-        if let (Some(g), Some(p), true) = (m.grouped_id(), &photo, m.text().is_empty()) {
-            self.0.entry(g).or_default().push((m.id(), p.clone()));
+        if let Some(g) = m.grouped_id().filter(|_| m.text().is_empty()) {
+            if let Some(p) = photo {
+                self.0.entry(g).or_default().push((m.id(), p));
+            }
+            // Skip bare album videos/documents without stealing buffered photos from the caption.
             return None;
         }
         let mut photos: Vec<(i32, Photo)> = photo.map(|p| (m.id(), p)).into_iter().collect();
@@ -255,9 +254,9 @@ impl Source {
             // Bot chats have no public per-message link: use the listing's own link if the bot gives one.
             message_url(m).unwrap_or_else(|| format!("https://t.me/{}", self.name))
         };
-        // Phone only for channel posts: bot listings come from OLX, which hides the number.
-        let phone = if self.is_channel { crate::parse::phone(m.text()) } else { None };
-        // Viktor runs the channel; the bot relays OLX.
+        // Extract phone from any source (channels, Dom.ria via @homierentbot, or OLX text descriptions).
+        let phone = crate::parse::phone(m.text());
+        // Viktor runs the channel; the bot relays OLX / Dom.ria.
         let source = if self.is_channel { "⭐️ Viktor" } else { crate::listing::badge(&url, "🧢 OLX") };
         // The bot's text has no ad title; for OLX the title survives in the link. A street named only
         // there still counts; a street in the text wins.
@@ -265,7 +264,17 @@ impl Source {
             crate::zone::Place::Street(s) => Some(crate::zone::Place::Street(s)),
             _ => crate::zone::street_from_olx_url(&url).map(crate::zone::Place::Street),
         };
-        Listing { id: m.id().into(), url, text: m.text().to_string(), photos, phone, source, place, ..Default::default() }
+        Listing {
+            id: m.id().into(),
+            url,
+            text: m.text().to_string(),
+            photos,
+            send_album: !self.is_channel,
+            phone,
+            source,
+            place,
+            ..Default::default()
+        }
     }
 }
 

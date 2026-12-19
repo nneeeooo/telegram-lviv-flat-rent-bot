@@ -31,8 +31,8 @@ use std::time::{Duration, Instant};
 /// Posts checked per source on the very first run.
 const FIRST_RUN: usize = 3;
 const RATES_EVERY: Duration = Duration::from_secs(12 * 3600);
-/// LUN is a website: poll it gently.
-const LUN_EVERY: Duration = Duration::from_secs(5 * 60);
+/// LUN is a website: poll every minute.
+const LUN_EVERY: Duration = Duration::from_secs(60);
 
 fn env(name: &str) -> Result<String> {
     std::env::var(name).with_context(|| format!("{name} not set"))
@@ -52,12 +52,73 @@ fn evaluate(l: &Listing, cfg: &config::Config, rates: Option<Rates>, st: &mut st
     Ok(l.card(&p, &place, rates))
 }
 
+/// Single editable progress message per chat while a confirmed matching flat is being photo-checked.
+struct Progress<'a> {
+    bot: &'a tg::Bot,
+    msgs: Vec<(i64, i64)>,
+}
+
+impl<'a> Progress<'a> {
+    async fn start(bot: &'a tg::Bot, chats: &[i64], text: &str) -> Self {
+        let mut msgs = Vec::new();
+        for &chat in chats {
+            if let Ok(id) = bot.send_id(chat, text).await {
+                msgs.push((chat, id));
+            }
+        }
+        Self { bot, msgs }
+    }
+
+    async fn update(&self, text: &str) {
+        for &(chat, id) in &self.msgs {
+            self.bot.edit(chat, id, text).await.ok();
+        }
+    }
+
+    async fn clear(self) {
+        for (chat, id) in self.msgs {
+            self.bot.delete(chat, id).await.ok();
+        }
+    }
+}
+
+/// Download up to 10 listing photos as raw bytes for Gemini visual inspection.
+async fn download_photos(user: &userbot::Userbot, http: &reqwest::Client, l: &Listing) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for p in l.photos.iter().take(10) {
+        match p {
+            listing::Photo::Telegram(tp) => match user.download(tp).await {
+                Ok(b) if !b.is_empty() => out.push(b),
+                Ok(_) => {}
+                Err(e) => eprintln!("photo of {}: {e:#}", l.id),
+            },
+            listing::Photo::Url(u) => match http.get(u).timeout(Duration::from_secs(15)).send().await {
+                Ok(r) if r.status().is_success() => {
+                    if let Ok(b) = r.bytes().await {
+                        if !b.is_empty() {
+                            out.push(b.to_vec());
+                        }
+                    }
+                }
+                Ok(r) => eprintln!("photo url {} -> {}", l.id, r.status()),
+                Err(e) => eprintln!("photo url {}: {e:#}", l.id),
+            },
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn evaluate_with_agy(
     l: &Listing,
     cfg: &config::Config,
     rates: Option<Rates>,
     st: &mut state::State,
     agy: Option<&agy::Client>,
+    user: &userbot::Userbot,
+    http: &reqwest::Client,
+    bot: &tg::Bot,
+    progress_chats: &[i64],
 ) -> Result<String, Skip> {
     let mut p = l.facts.clone().unwrap_or_else(|| parse::parse(&l.text));
     let mut place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
@@ -69,14 +130,15 @@ async fn evaluate_with_agy(
         return Err(Skip::Duplicate);
     }
 
-    // Short-circuit hard filter rejections before calling agy: merge() never overwrites strong parsed hits.
-    if p.rooms.is_some_and(|r| !cfg.filter.rooms.contains(&r)) {
-        return Err(Skip::Rooms);
-    }
+    // Fast-fail in priority order before any deeper parsing / agy call:
+    // 1) price, 2) location (LUN GPS outside zone; free-text streets/landmarks checked via zone + agy), 3) floor, 4) rooms.
     if let (Some(price), Some(rates)) = (p.price, rates) {
         if rates.to_uah(price) > cfg.filter.max_price_uah {
             return Err(Skip::Price);
         }
+    }
+    if l.facts.is_some() && place == zone::Place::Outside {
+        return Err(Skip::Outside);
     }
     if let Some((floor, total)) = p.floor {
         if floor > cfg.filter.max_floor {
@@ -86,12 +148,10 @@ async fn evaluate_with_agy(
             return Err(Skip::TopFloor);
         }
     }
-    // Structured sources (LUN) determine zone from GPS coordinates: do not override Outside with text.
-    if l.facts.is_some() && place == zone::Place::Outside {
-        return Err(Skip::Outside);
+    if p.rooms.is_some_and(|r| !cfg.filter.rooms.contains(&r)) {
+        return Err(Skip::Rooms);
     }
 
-    let mut gemini_improved = false;
     if let Some(client) = agy {
         if !l.text.trim().is_empty()
             && !filter::is_seeker(&l.text)
@@ -99,7 +159,6 @@ async fn evaluate_with_agy(
             && !p.not_flat
             && agy::should_fallback(&l.text, &p, &place, phone.as_deref(), &l.url)
         {
-            let before = (p.clone(), place.clone(), phone.clone());
             let missing = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
             let now = now_unix();
             let reused = agy::active_session(st.agy_session_id.as_deref(), st.agy_session_started_unix, now)
@@ -113,7 +172,6 @@ async fn evaluate_with_agy(
                         }
                     }
                     agy::merge(&mut p, &mut place, &mut phone, res)?;
-                    gemini_improved = (&p, &place, &phone) != (&before.0, &before.1, &before.2);
                 }
                 Err(e) => {
                     if reused.is_some() {
@@ -132,28 +190,57 @@ async fn evaluate_with_agy(
     if seen_text || seen_url {
         return Err(Skip::Duplicate);
     }
-    Ok(l.card_with_phone(&p, &place, phone.as_deref(), rates, gemini_improved))
+
+    // Location & filters confirmed: run photo inspection with live progress edit.
+    let mut review = None;
+    if let Some(client) = agy {
+        if !l.photos.is_empty() {
+            let progress = Progress::start(bot, progress_chats, "⏳ Знайдено варіант — завантажую фото…").await;
+            let bytes = download_photos(user, http, l).await;
+            if !bytes.is_empty() {
+                progress.update(&format!("📸 Перевіряю {} фото через Gemini…", bytes.len())).await;
+                match client.analyze_photos(&bytes, &l.text).await {
+                    Ok(r) => review = Some(r),
+                    Err(e) => eprintln!("agy photos {}: {e:#}", l.id),
+                }
+            }
+            progress.clear().await;
+        }
+    }
+
+    Ok(l.card_full(&p, &place, phone.as_deref(), rates, review.as_ref()))
 }
 
-/// Send a card to every chat: with the listing's album photos if it has them (bot sources, LUN), else as
-/// text with link preview. A failed photo download or upload falls back to text, so a flat is never lost
+/// Max photos attached to one delivered Telegram album (Gemini inspects up to 10).
+const DELIVERY_MAX_PHOTOS: usize = 5;
+
+/// Send a card to every chat: with the listing's album photos if `l.send_album` is true (bot sources, LUN),
+/// else as text with link preview. A failed photo download or upload falls back to text, so a flat is never lost
 /// for a photo. One chat failing (e.g. a recipient blocked the bot) does not stop the others; the call
 /// fails only if no chat got the card, so the watcher retries it next poll.
 async fn deliver(user: &userbot::Userbot, bot: &tg::Bot, chats: &[i64], l: &Listing, card: &str) -> Result<()> {
     let mut photos = Vec::new();
-    for p in &l.photos {
-        match p {
-            listing::Photo::Url(u) => photos.push(tg::PhotoData::Url(u.clone())),
-            listing::Photo::Telegram(p) => match user.download(p).await {
-                Ok(b) => photos.push(tg::PhotoData::Bytes(b)),
-                Err(e) => eprintln!("photo of {}: {e:#}", l.id),
-            },
+    if l.send_album {
+        for p in l.photos.iter().take(DELIVERY_MAX_PHOTOS) {
+            match p {
+                listing::Photo::Url(u) => photos.push(tg::PhotoData::Url(u.clone())),
+                listing::Photo::Telegram(p) => match user.download(p).await {
+                    Ok(b) => photos.push(tg::PhotoData::Bytes(b)),
+                    Err(e) => eprintln!("photo of {}: {e:#}", l.id),
+                },
+            }
         }
     }
     let mut last_err = None;
     let mut delivered = 0;
+    let long_caption = card.chars().count() > 1000;
     for &chat in chats {
         let sent = if photos.is_empty() {
+            bot.send(chat, card).await
+        } else if long_caption {
+            // Telegram album captions cap at 1024 chars: send photos with short header, then full card.
+            let header = format!("{}\n🔗 {}", l.source, l.url);
+            bot.send_photos(chat, &header, &photos).await.ok();
             bot.send(chat, card).await
         } else {
             match bot.send_photos(chat, card, &photos).await {
@@ -386,7 +473,9 @@ async fn main() -> Result<()> {
         }
         let run_test_chat = test_chat.swap(0, Ordering::Relaxed);
         if run_test_chat != 0 {
-            if let Err(e) = run_agy_test(&user, &bot, run_test_chat, &sources, &cfg, rates, &mut st, agy.as_ref()).await {
+            if let Err(e) =
+                run_agy_test(&user, &http, &bot, run_test_chat, &sources, &cfg, rates, &mut st, agy.as_ref()).await
+            {
                 eprintln!("/test: {e:#}");
                 bot.send(run_test_chat, &format!("❌ Помилка /test: {e:#}")).await.ok();
             }
@@ -398,7 +487,7 @@ async fn main() -> Result<()> {
         let mut caught_sent = 0usize;
         for src in &sources {
             if run_today {
-                match check_today(&user, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref()).await {
+                match check_today(&user, &http, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref()).await {
                     Ok(n) => {
                         today_sent += n;
                         any_ok = true;
@@ -406,7 +495,7 @@ async fn main() -> Result<()> {
                     Err(e) => eprintln!("@{}: {e:#}", src.name),
                 }
             } else {
-                match check(&user, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref(), offline_since).await {
+                match check(&user, &http, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref(), offline_since).await {
                     Ok((reviewed, sent)) => {
                         caught_reviewed += reviewed;
                         caught_sent += sent;
@@ -536,7 +625,7 @@ async fn answer_start(
                     } else if text.starts_with("/status") {
                         let agy_state = if agy_enabled { "увімкнено" } else { "вимкнено" };
                         let status = format!(
-                            "✅ Бот працює.\n💰 Ліміт ціни: до {} грн\n🤖 agy-runner: {agy_state}\n⏱ Канали щохвилини, LUN кожні 5 хв.",
+                            "✅ Бот працює.\n💰 Ліміт ціни: до {} грн\n🤖 agy-runner: {agy_state}\n⏱ Канали та LUN щохвилини.",
                             max_price.load(Ordering::Relaxed)
                         );
                         if let Err(e) = bot.send(m.chat.id, &status).await {
@@ -567,6 +656,7 @@ async fn answer_start(
 #[allow(clippy::too_many_arguments)]
 async fn run_agy_test(
     user: &userbot::Userbot,
+    http: &reqwest::Client,
     bot: &tg::Bot,
     chat: i64,
     sources: &[userbot::Source],
@@ -635,12 +725,12 @@ async fn run_agy_test(
         let mut p = l.facts.clone().unwrap_or_else(|| parse::parse(&l.text));
         let mut place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
         let mut phone = l.phone.clone();
-        let before = (p.clone(), place.clone(), phone.clone());
         let missing_before = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
         let idx = i + 1;
         let now = now_unix();
         let reused = agy::active_session(st.agy_session_id.as_deref(), st.agy_session_started_unix, now)
             .map(str::to_string);
+        let progress = Progress::start(bot, &[chat], &format!("⏳ /test {idx}/{total} — перевіряю текст…")).await;
         let msg = match client.analyze(&l.text, &missing_before, reused.as_deref()).await {
             Ok((res, conv_id)) => {
                 if reused.is_none() {
@@ -652,9 +742,22 @@ async fn run_agy_test(
                 }
                 match agy::merge(&mut p, &mut place, &mut phone, res) {
                     Ok(()) => {
-                        let improved = (&p, &place, &phone) != (&before.0, &before.1, &before.2);
+                        let mut review = None;
+                        if !l.photos.is_empty() {
+                            progress.update(&format!("📸 /test {idx}/{total} — завантажую фото…")).await;
+                            let bytes = download_photos(user, http, &l).await;
+                            if !bytes.is_empty() {
+                                progress
+                                    .update(&format!("📸 /test {idx}/{total} — перевіряю {} фото через Gemini…", bytes.len()))
+                                    .await;
+                                match client.analyze_photos(&bytes, &l.text).await {
+                                    Ok(r) => review = Some(r),
+                                    Err(e) => eprintln!("/test photos {}: {e:#}", l.id),
+                                }
+                            }
+                        }
                         let missing_after = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
-                        let card = l.card_with_phone(&p, &place, phone.as_deref(), rates, improved);
+                        let card = l.card_full(&p, &place, phone.as_deref(), rates, review.as_ref());
                         format!("🧪 /test {idx}/{total} (❔ {} → {})\n\n{card}", missing_before.len(), missing_after.len())
                     }
                     Err(skip) => format!("🧪 /test {idx}/{total} — Gemini відсіяв ({skip:?})\n🔗 {}", l.url),
@@ -669,6 +772,7 @@ async fn run_agy_test(
                 format!("🧪 /test {idx}/{total} — ❌ помилка agy-runner: {e:#}\n🔗 {}", l.url)
             }
         };
+        progress.clear().await;
         bot.send(chat, &msg).await?;
     }
     Ok(())
@@ -706,7 +810,8 @@ async fn check_lun(
     let mut sent = 0;
     // Oldest first, so the chat reads in posting order.
     for l in lun::fetch(http, page).await?.iter().rev() {
-        if let Ok(card) = evaluate_with_agy(l, cfg, rates, st, agy).await {
+        let show_progress = if !first_run || sent < FIRST_RUN { chats } else { &[] };
+        if let Ok(card) = evaluate_with_agy(l, cfg, rates, st, agy, user, http, bot, show_progress).await {
             if !first_run || sent < FIRST_RUN {
                 if sent > 0 {
                     tokio::time::sleep(Duration::from_millis(1100)).await;
@@ -751,6 +856,7 @@ fn today_start_unix(now_unix: i64) -> i64 {
 #[allow(clippy::too_many_arguments)]
 async fn check_today(
     user: &userbot::Userbot,
+    http: &reqwest::Client,
     bot: &tg::Bot,
     chats: &[i64],
     src: &userbot::Source,
@@ -763,7 +869,7 @@ async fn check_today(
     let since = today_start_unix(now);
     let mut sent = 0;
     for l in user.fetch_since(src, since).await? {
-        if let Ok(card) = evaluate_with_agy(&l, cfg, rates, st, agy).await {
+        if let Ok(card) = evaluate_with_agy(&l, cfg, rates, st, agy, user, http, bot, chats).await {
             deliver(user, bot, chats, &l, &card).await?;
             tokio::time::sleep(Duration::from_millis(1100)).await;
             sent += 1;
@@ -782,6 +888,7 @@ async fn check_today(
 #[allow(clippy::too_many_arguments)]
 async fn check(
     user: &userbot::Userbot,
+    http: &reqwest::Client,
     bot: &tg::Bot,
     chats: &[i64],
     src: &userbot::Source,
@@ -796,7 +903,7 @@ async fn check(
     let reviewed = listings.len();
     let mut sent = 0;
     for l in listings {
-        if let Ok(card) = evaluate_with_agy(&l, cfg, rates, st, agy).await {
+        if let Ok(card) = evaluate_with_agy(&l, cfg, rates, st, agy, user, http, bot, chats).await {
             if sent > 0 {
                 tokio::time::sleep(Duration::from_millis(1100)).await;
             }

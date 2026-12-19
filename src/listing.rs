@@ -1,5 +1,6 @@
 //! One rent offer as read from a source, and its short notification card.
 
+use crate::agy::PhotoReview;
 use crate::parse::{Currency, Heating, Parsed, Seller};
 use crate::rates::Rates;
 use crate::zone::Place;
@@ -27,6 +28,8 @@ pub struct Listing {
     pub phone: Option<String>,
     /// Dedupe key; default is the post text.
     pub key: Option<String>,
+    /// Send photos as a Telegram album (true for bot/LUN sources; false for channel link-preview posts).
+    pub send_album: bool,
     /// Source badge on top of the card: "🧢 OLX", "🦊 LUN", "⭐️ Viktor".
     pub source: &'static str,
 }
@@ -124,18 +127,34 @@ impl Listing {
     /// ❔ не вказано: опалення
     /// ```
     pub fn card(&self, p: &Parsed, place: &Place, rates: Option<Rates>) -> String {
-        self.card_with_phone(p, place, self.phone.as_deref(), rates, false)
+        self.card_full(p, place, self.phone.as_deref(), rates, None)
     }
 
-    pub fn card_with_phone(
+    pub fn card_full(
         &self,
         p: &Parsed,
         place: &Place,
         phone: Option<&str>,
         rates: Option<Rates>,
-        gemini_improved: bool,
+        photos: Option<&PhotoReview>,
     ) -> String {
-        let (mut head, mut flat, mut contact, mut missing) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut warnings, mut head, mut flat, mut review, mut contact, mut room_lines, mut gemini_notes) = (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let mut missing = Vec::new();
+
+        if photos.is_some_and(|r| r.internet_photo) {
+            warnings.push("🚨 КАРТИНКА З ІНТЕРНЕТУ".to_string());
+        }
+        if is_new_account(&self.url, &self.text) {
+            warnings.push("⚠️ підозрілий акаунт: щойно створений (можливо шахраї)".to_string());
+        }
 
         match p.price {
             Some(pr) if pr.currency == Currency::Uah => head.push(format!("💰 {} грн", thousands(pr.amount))),
@@ -185,6 +204,48 @@ impl Listing {
             Heating::Unknown => missing.push("❔ не вказано: опалення"),
         }
 
+        if let Some(r) = photos {
+            match r.remont.as_str() {
+                "babkin" => review.push("🛠 Бабкин ремонт".to_string()),
+                "vsratyi" => review.push("🛠 Всратий ремонт".to_string()),
+                "norm" => review.push("🛠 Норм ремонт".to_string()),
+                "novobudova" => review.push("🛠 Новобудова".to_string()),
+                _ => {}
+            }
+            match r.double_bed.as_str() {
+                "yes" => review.push("✅ Двоспальне ліжко".to_string()),
+                "no" => review.push("🚩 Немає ліжка".to_string()),
+                _ => review.push("❔ Двоспальне ліжко невідомо".to_string()),
+            }
+            match r.bathtub.as_str() {
+                "bathtub" => review.push("✅ Ванна".to_string()),
+                "shower" => review.push("🚩 Душ (немає ванни)".to_string()),
+                _ => review.push("❔ Ванна чи душ невідомо".to_string()),
+            }
+
+            let mark = |ok: bool, name: &str| format!("{} {name}", if ok { "✅" } else { "❔" });
+            room_lines.push("📸 Фото кімнат:".to_string());
+            room_lines.push(mark(r.rooms.living_room, "Вітальня"));
+            room_lines.push(mark(r.rooms.bedroom, "Спальня"));
+            room_lines.push(mark(r.rooms.bathroom, "Ванна"));
+            room_lines.push(mark(r.rooms.kitchen, "Кухня"));
+            room_lines.push(mark(r.rooms.balcony, "Балкон"));
+            let room_count = p.rooms.unwrap_or(1);
+            if room_count >= 2 {
+                room_lines.push(mark(r.rooms.second_room, "Друга кімната"));
+            }
+            if room_count >= 3 {
+                room_lines.push(mark(r.rooms.third_room, "Третя кімната"));
+            }
+
+            if !r.notes.is_empty() {
+                gemini_notes.push("🤖 Gemini каже:".to_string());
+                for (i, note) in r.notes.iter().enumerate() {
+                    gemini_notes.push(format!("{}) {}", i + 1, note.trim()));
+                }
+            }
+        }
+
         match p.seller {
             Seller::Owner => contact.push("👤 власник".to_string()),
             Seller::Agency => contact.push("🤝 рієлтор".to_string()),
@@ -197,20 +258,11 @@ impl Listing {
             None => {}
         }
 
-        let link = vec![format!("🔗 {}", self.url)];
-        let missing: Vec<String> = missing.into_iter().map(String::from).collect();
-        let warning: Vec<String> = if is_new_account(&self.url, &self.text) {
-            vec!["⚠️ підозрілий акаунт: щойно створений (можливо шахраї)".to_string()]
-        } else {
-            Vec::new()
-        };
-        let gemini: Vec<String> = if gemini_improved {
-            vec!["🤖 перевірено Gemini".to_string()]
-        } else {
-            Vec::new()
-        };
+        contact.push(format!("🔗 {}", self.url));
+        contact.extend(missing.into_iter().map(String::from));
+
         let source: Vec<String> = [self.source].into_iter().filter(|s| !s.is_empty()).map(String::from).collect();
-        [source, head, flat, contact, link, missing, warning, gemini]
+        [source, warnings, head, flat, review, contact, room_lines, gemini_notes]
             .into_iter()
             .filter(|b| !b.is_empty())
             .map(|b| b.join("\n"))
@@ -240,8 +292,7 @@ mod tests {
             card,
             "💰 550 $ ≈ 24 750 грн\n📍 вул. Євгена Коновальця · Франківський р-н\n\n\
              🏠 2 кімн. · 47 м²\n🪜 поверх 6 з 9\n🔥 індивідуальне опалення\n\n\
-             👤 власник\n📞 +380971312911\n\n\
-             🔗 https://t.me/c/7"
+             👤 власник\n📞 +380971312911\n🔗 https://t.me/c/7"
         );
     }
 
@@ -256,8 +307,7 @@ mod tests {
             card,
             "💰 450 $ ≈ 20 250 грн\n📍 вул. Героїв УПА · Франківський р-н\n\n\
              🏠 1 кімн. · 20 м²\n🪜 поверх 5 з 5\n🔥 індивідуальне опалення\n\n\
-             🤝 рієлтор\n\n\
-             🔗 https://www.olx.ua/d/uk/obyavlenie/x.html"
+             🤝 рієлтор\n🔗 https://www.olx.ua/d/uk/obyavlenie/x.html"
         );
     }
 
@@ -275,33 +325,45 @@ mod tests {
         let card = l.card(&parse(text), &place(text), None);
         assert_eq!(
             card,
-            "📍 Франківський р-н\n\n🏠 студія 1 кімн.\n\n🔗 https://t.me/c/7\n\n\
+            "📍 Франківський р-н\n\n🏠 студія 1 кімн.\n\n🔗 https://t.me/c/7\n\
              ❔ не вказано: ціна\n❔ не вказано: вулиця\n❔ не вказано: площа\n❔ не вказано: поверх\n\
              ❔ не вказано: опалення\n❔ не вказано: власник чи рієлтор\n❔ не вказано: телефон"
         );
     }
 
     #[test]
-    fn card_adds_gemini_footer_when_improved() {
-        let text = "Оренда 1к, вул. Коновальця 5, 15000 грн";
-        let l = Listing { url: "https://t.me/c/7".into(), text: text.into(), source: "⭐️ Viktor", ..Default::default() };
-        let card = l.card_with_phone(&parse(text), &place(text), None, None, true);
-        assert!(card.ends_with("\n\n🤖 перевірено Gemini"));
-    }
-
-    #[test]
-    fn card_flags_new_olx_and_domria_accounts_above_gemini() {
-        let text = "17 500 грн\nФранківський район · вул. Сахарова\nКімнат — 2\nПлоща — 47 м²\nПоверх — 4 з 5\n\n\
+    fn card_full_renders_warnings_photo_review_and_room_rules() {
+        use crate::agy::PhotoRooms;
+        let text = "17 500 грн\nФранківський район · вул. Сахарова\nКімнат — 1\nПлоща — 38 м²\nПоверх — 3 з 5\n\n\
                     Можливо власник: акаунт щойно створений. Про комісію уточни при дзвінку\nOLX";
-        let olx = Listing { url: "https://www.olx.ua/d/uk/obyavlenie/x.html".into(), text: text.into(), ..Default::default() };
-        let card = olx.card_with_phone(&parse(text), &place(text), None, None, true);
-        assert!(card.ends_with("\n\n⚠️ підозрілий акаунт: щойно створений (можливо шахраї)\n\n🤖 перевірено Gemini"));
-
-        let domria = Listing { url: "https://dom.ria.com/uk/realty-x-1.html".into(), text: text.into(), ..Default::default() };
-        assert!(domria.card(&parse(text), &place(text), None).contains("⚠️ підозрілий акаунт"));
-
-        // Non-OLX/Dom.ria post should not get the OLX/Dom.ria new-account warning.
-        let tg = Listing { url: "https://t.me/c/7".into(), text: text.into(), ..Default::default() };
-        assert!(!tg.card(&parse(text), &place(text), None).contains("⚠️ підозрілий акаунт"));
+        let l = Listing {
+            url: "https://www.olx.ua/d/uk/obyavlenie/x.html".into(),
+            text: text.into(),
+            source: "🧢 OLX",
+            ..Default::default()
+        };
+        let review = PhotoReview {
+            internet_photo: true,
+            remont: "babkin".into(),
+            double_bed: "yes".into(),
+            bathtub: "shower".into(),
+            rooms: PhotoRooms {
+                living_room: true,
+                bedroom: true,
+                bathroom: true,
+                kitchen: true,
+                balcony: false,
+                second_room: false,
+                third_room: false,
+            },
+            notes: vec!["Видно цвіль у ванній".into()],
+        };
+        let card = l.card_full(&parse(text), &place(text), None, None, Some(&review));
+        assert!(card.starts_with("🧢 OLX\n\n🚨 КАРТИНКА З ІНТЕРНЕТУ\n⚠️ підозрілий акаунт"));
+        assert!(card.contains("🛠 Бабкин ремонт\n✅ Двоспальне ліжко\n🚩 Душ (немає ванни)"));
+        assert!(card.contains("📸 Фото кімнат:\n✅ Вітальня\n✅ Спальня\n✅ Ванна\n✅ Кухня\n❔ Балкон"));
+        assert!(!card.contains("Друга кімната"));
+        assert!(card.ends_with("🤖 Gemini каже:\n1) Видно цвіль у ванній"));
+        assert!(!card.contains("перевірено Gemini"));
     }
 }
