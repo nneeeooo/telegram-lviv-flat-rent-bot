@@ -145,12 +145,29 @@ impl Userbot {
         Ok(Source { name: name.to_string(), peer, is_channel })
     }
 
-    /// Messages newer than `after`, oldest first. `after = None` (first run) returns the latest `first_run` ones.
-    pub async fn fetch(&self, src: &Source, after: Option<i64>, first_run: usize) -> Result<Vec<Listing>> {
-        let mut it = self.client.iter_messages(src.peer).limit(50);
+    /// Messages newer than `after` (or at/after `since` if `after` is None), oldest first.
+    /// When both are None (first run), returns the latest `first_run` ones.
+    pub async fn fetch(
+        &self,
+        src: &Source,
+        after: Option<i64>,
+        since: Option<i64>,
+        first_run: usize,
+    ) -> Result<Vec<Listing>> {
+        // Safety cap for long offline catch-ups so a stale state never loops forever.
+        const MAX_CATCHUP_MESSAGES: usize = 2000;
+        let mut it = self.client.iter_messages(src.peer).limit(MAX_CATCHUP_MESSAGES);
         let (mut out, mut albums) = (Vec::new(), Albums::default());
         while let Some(m) = it.next().await? {
-            if after.is_some_and(|a| i64::from(m.id()) <= a) || (after.is_none() && out.len() >= first_run) {
+            if let Some(a) = after {
+                if i64::from(m.id()) <= a {
+                    break;
+                }
+            } else if let Some(ts) = since {
+                if m.date().as_second() < ts {
+                    break;
+                }
+            } else if out.len() >= first_run {
                 break;
             }
             out.extend(albums.take(src, &m));

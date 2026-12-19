@@ -137,14 +137,30 @@ pub fn street_names() -> Vec<&'static str> {
 /// Match an LLM-returned street name against the zone's canonical list.
 pub fn match_canonical(name: &str) -> Option<String> {
     let norm = normalize(name);
-    let clean = norm
-        .trim_start_matches("вул.")
-        .trim_start_matches("вулиця")
-        .trim_start_matches("просп.")
-        .trim_start_matches("проспект")
-        .trim_start_matches("пл.")
-        .trim_start_matches("площа")
-        .trim();
+    let mut clean = norm.as_str();
+    loop {
+        let trimmed = clean.trim();
+        let next = ["вул.", "вулиця", "просп.", "проспект", "пл.", "площа", "акад.", "ак.", "ген."]
+            .iter()
+            .find_map(|p| trimmed.strip_prefix(p))
+            .or_else(|| {
+                // Strip leading abbreviated initial like "с. бандери" or "є. коновальця".
+                let mut chars = trimmed.chars();
+                let first = chars.next()?;
+                if first.is_alphabetic() && chars.next() == Some('.') {
+                    Some(chars.as_str())
+                } else {
+                    None
+                }
+            });
+        match next {
+            Some(rest) => clean = rest,
+            None => {
+                clean = trimmed;
+                break;
+            }
+        }
+    }
     if clean.chars().count() < 4 {
         return None;
     }
@@ -214,6 +230,14 @@ mod tests {
         assert!(super::in_zone(49.8300, 24.0040)); // Мельника / Єфремова
         assert!(!super::in_zone(49.7983, 24.0107)); // Трускавецька, Франківський but south of the zone
         assert!(!super::in_zone(49.8420, 24.0310)); // city centre
+    }
+
+    #[test]
+    fn canonical_matches_abbreviated_and_rejects_outside() {
+        assert_eq!(super::match_canonical("С. Бандери").as_deref(), Some("Степана Бандери"));
+        assert_eq!(super::match_canonical("вул. Є. Коновальця").as_deref(), Some("Євгена Коновальця"));
+        assert_eq!(super::match_canonical("Акад. Сахарова").as_deref(), Some("Академіка Андрія Сахарова"));
+        assert_eq!(super::match_canonical("просп. Червоної Калини"), None);
     }
 
     #[test]

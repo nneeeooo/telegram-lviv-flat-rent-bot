@@ -37,8 +37,40 @@ pub fn badge(url: &str, default: &'static str) -> &'static str {
 }
 
 /// Sites that hide the phone behind a click: a missing phone there is not news.
-fn hides_phone(url: &str) -> bool {
+pub(crate) fn hides_phone(url: &str) -> bool {
     url.contains("olx.") || url.contains("dom.ria.com")
+}
+
+/// Names of fields that would appear as `❔ не вказано` on the card.
+pub fn missing_fields(p: &Parsed, place: &Place, phone: Option<&str>, url: &str) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if p.price.is_none() {
+        out.push("price");
+    }
+    if matches!(place, Place::DistrictOnly) {
+        out.push("street");
+    }
+    if !p.studio && p.rooms.is_none() {
+        out.push("rooms");
+    }
+    if p.area.is_none() {
+        out.push("area");
+    }
+    match p.floor {
+        None => out.push("floor"),
+        Some((_, None)) => out.push("floors_total"),
+        Some((_, Some(_))) => {}
+    }
+    if p.heating == Heating::Unknown {
+        out.push("heating");
+    }
+    if p.seller == Seller::Unknown {
+        out.push("seller");
+    }
+    if phone.is_none() && !hides_phone(url) {
+        out.push("phone");
+    }
+    out
 }
 
 /// 25000 -> "25 000".
@@ -74,6 +106,17 @@ impl Listing {
     /// ❔ не вказано: опалення
     /// ```
     pub fn card(&self, p: &Parsed, place: &Place, rates: Option<Rates>) -> String {
+        self.card_with_phone(p, place, self.phone.as_deref(), rates, false)
+    }
+
+    pub fn card_with_phone(
+        &self,
+        p: &Parsed,
+        place: &Place,
+        phone: Option<&str>,
+        rates: Option<Rates>,
+        gemini_improved: bool,
+    ) -> String {
         let (mut head, mut flat, mut contact, mut missing) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
 
         match p.price {
@@ -130,7 +173,7 @@ impl Listing {
             Seller::Unknown => missing.push("❔ не вказано: власник чи рієлтор"),
         }
 
-        match &self.phone {
+        match phone {
             Some(phone) => contact.push(format!("📞 {phone}")),
             None if !hides_phone(&self.url) => missing.push("❔ не вказано: телефон"),
             None => {}
@@ -138,8 +181,13 @@ impl Listing {
 
         let link = vec![format!("🔗 {}", self.url)];
         let missing: Vec<String> = missing.into_iter().map(String::from).collect();
+        let gemini: Vec<String> = if gemini_improved {
+            vec!["🤖 перевірено Gemini".to_string()]
+        } else {
+            Vec::new()
+        };
         let source: Vec<String> = [self.source].into_iter().filter(|s| !s.is_empty()).map(String::from).collect();
-        [source, head, flat, contact, link, missing]
+        [source, head, flat, contact, link, missing, gemini]
             .into_iter()
             .filter(|b| !b.is_empty())
             .map(|b| b.join("\n"))
@@ -208,5 +256,13 @@ mod tests {
              ❔ не вказано: ціна\n❔ не вказано: вулиця\n❔ не вказано: площа\n❔ не вказано: поверх\n\
              ❔ не вказано: опалення\n❔ не вказано: власник чи рієлтор\n❔ не вказано: телефон"
         );
+    }
+
+    #[test]
+    fn card_adds_gemini_footer_when_improved() {
+        let text = "Оренда 1к, вул. Коновальця 5, 15000 грн";
+        let l = Listing { url: "https://t.me/c/7".into(), text: text.into(), source: "⭐️ Viktor", ..Default::default() };
+        let card = l.card_with_phone(&parse(text), &place(text), None, None, true);
+        assert!(card.ends_with("\n\n🤖 перевірено Gemini"));
     }
 }

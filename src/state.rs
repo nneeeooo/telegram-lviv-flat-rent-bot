@@ -15,6 +15,9 @@ pub struct State {
     /// Runtime override for `filter.max_price_uah` set via `/price`.
     #[serde(default)]
     pub max_price_uah: Option<u32>,
+    /// Unix timestamp (seconds) of the last successful poll, used to detect and catch up offline gaps.
+    #[serde(default)]
+    pub last_active_unix: Option<i64>,
     #[serde(skip)]
     path: PathBuf,
 }

@@ -25,7 +25,7 @@ use rates::Rates;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// Posts checked per source on the very first run.
@@ -61,6 +61,7 @@ async fn evaluate_with_agy(
 ) -> Result<String, Skip> {
     let mut p = l.facts.clone().unwrap_or_else(|| parse::parse(&l.text));
     let mut place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
+    let mut phone = l.phone.clone();
 
     let text_fp = state::fingerprint(l.key.as_deref().unwrap_or(&l.text));
     let url_dup = !l.url.starts_with("https://t.me/") && st.sent.contains(&state::fingerprint(&l.url));
@@ -68,16 +69,43 @@ async fn evaluate_with_agy(
         return Err(Skip::Duplicate);
     }
 
+    // Short-circuit hard filter rejections before calling agy: merge() never overwrites strong parsed hits.
+    if p.rooms.is_some_and(|r| !cfg.filter.rooms.contains(&r)) {
+        return Err(Skip::Rooms);
+    }
+    if let (Some(price), Some(rates)) = (p.price, rates) {
+        if rates.to_uah(price) > cfg.filter.max_price_uah {
+            return Err(Skip::Price);
+        }
+    }
+    if let Some((floor, total)) = p.floor {
+        if floor > cfg.filter.max_floor {
+            return Err(Skip::Floor);
+        }
+        if total == Some(floor) {
+            return Err(Skip::TopFloor);
+        }
+    }
+    // Structured sources (LUN) determine zone from GPS coordinates: do not override Outside with text.
+    if l.facts.is_some() && place == zone::Place::Outside {
+        return Err(Skip::Outside);
+    }
+
+    let mut gemini_improved = false;
     if let Some(client) = agy {
-        if l.facts.is_none()
-            && !l.text.trim().is_empty()
+        if !l.text.trim().is_empty()
             && !filter::is_seeker(&l.text)
             && !p.rented
             && !p.not_flat
-            && agy::should_fallback(&l.text, &p, &place)
+            && agy::should_fallback(&l.text, &p, &place, phone.as_deref(), &l.url)
         {
-            match client.analyze(&l.text).await {
-                Ok(res) => agy::merge(&mut p, &mut place, res)?,
+            let before = (p.clone(), place.clone(), phone.clone());
+            let missing = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
+            match client.analyze(&l.text, &missing).await {
+                Ok(res) => {
+                    agy::merge(&mut p, &mut place, &mut phone, res)?;
+                    gemini_improved = (&p, &place, &phone) != (&before.0, &before.1, &before.2);
+                }
                 Err(e) => eprintln!("agy {}: {e:#}", l.id),
             }
         }
@@ -89,7 +117,7 @@ async fn evaluate_with_agy(
     if seen_text || seen_url {
         return Err(Skip::Duplicate);
     }
-    Ok(l.card(&p, &place, rates))
+    Ok(l.card_with_phone(&p, &place, phone.as_deref(), rates, gemini_improved))
 }
 
 /// Send a card to every chat: with the listing's album photos if it has them (bot sources, LUN), else as
@@ -286,12 +314,22 @@ async fn main() -> Result<()> {
         println!("agy-runner: enabled ({})", client.url());
     }
     println!("started: {} sources, poll every {}s\n{}", sources.len(), poll.as_secs(), cfg.summary());
+    let mut offline_since = st.last_active_unix;
+    let mut report_catchup = false;
+    if let Some(prev) = offline_since {
+        let gap = now_unix().saturating_sub(prev);
+        if gap > (poll.as_secs() as i64).saturating_mul(3) {
+            println!("offline gap: {} since last active — catching up all missed posts", format_gap(gap));
+            report_catchup = true;
+        }
+    }
 
     if let Err(e) = bot
         .set_commands(&[
             ("status", "Статус бота"),
             ("refresh", "Оголошення за сьогодні"),
             ("price", "Ліміт ціни (грн)"),
+            ("test", "Тест Gemini на останніх 3 постах з ❔"),
             ("start", "Команди бота"),
         ])
         .await
@@ -300,6 +338,7 @@ async fn main() -> Result<()> {
     }
     let refresh = Arc::new(tokio::sync::Notify::new());
     let force_today = Arc::new(AtomicBool::new(false));
+    let test_chat = Arc::new(AtomicI64::new(0));
     let price_changed = Arc::new(tokio::sync::Notify::new());
     let max_price = Arc::new(AtomicU32::new(cfg.filter.max_price_uah));
     tokio::spawn(answer_start(
@@ -307,6 +346,7 @@ async fn main() -> Result<()> {
         chats.clone(),
         refresh.clone(),
         force_today.clone(),
+        test_chat.clone(),
         max_price.clone(),
         default_price,
         price_changed.clone(),
@@ -329,25 +369,56 @@ async fn main() -> Result<()> {
                 Err(e) => eprintln!("PrivatBank rates: {e:#}"),
             }
         }
+        let run_test_chat = test_chat.swap(0, Ordering::Relaxed);
+        if run_test_chat != 0 {
+            if let Err(e) = run_agy_test(&user, &bot, run_test_chat, &sources, &cfg, rates, agy.as_ref()).await {
+                eprintln!("/test: {e:#}");
+                bot.send(run_test_chat, &format!("❌ Помилка /test: {e:#}")).await.ok();
+            }
+        }
         let run_today = force_today.swap(false, Ordering::Relaxed);
         let mut today_sent = 0usize;
+        let mut any_ok = false;
+        let mut caught_reviewed = 0usize;
+        let mut caught_sent = 0usize;
         for src in &sources {
-            let res = if run_today {
-                check_today(&user, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref()).await
+            if run_today {
+                match check_today(&user, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref()).await {
+                    Ok(n) => {
+                        today_sent += n;
+                        any_ok = true;
+                    }
+                    Err(e) => eprintln!("@{}: {e:#}", src.name),
+                }
             } else {
-                check(&user, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref()).await.map(|()| 0)
-            };
-            match res {
-                Ok(n) => today_sent += n,
-                Err(e) => eprintln!("@{}: {e:#}", src.name),
+                match check(&user, &bot, &chats, src, &cfg, rates, &mut st, agy.as_ref(), offline_since).await {
+                    Ok((reviewed, sent)) => {
+                        caught_reviewed += reviewed;
+                        caught_sent += sent;
+                        any_ok = true;
+                    }
+                    Err(e) => eprintln!("@{}: {e:#}", src.name),
+                }
             }
         }
         if run_today || lun_at.is_none_or(|t| t.elapsed() > LUN_EVERY) {
             lun_at = Some(Instant::now());
             for page in &cfg.sources.lun {
-                if let Err(e) = check_lun(&http, &user, &bot, &chats, page, &cfg, rates, &mut st).await {
-                    eprintln!("LUN {page}: {e:#}");
+                match check_lun(&http, &user, &bot, &chats, page, &cfg, rates, &mut st, agy.as_ref()).await {
+                    Ok(()) => any_ok = true,
+                    Err(e) => eprintln!("LUN {page}: {e:#}"),
                 }
+            }
+        }
+        if any_ok {
+            if report_catchup {
+                println!("catch-up done: reviewed {caught_reviewed} missed posts, sent {caught_sent}");
+                report_catchup = false;
+            }
+            offline_since = None;
+            st.last_active_unix = Some(now_unix());
+            if let Err(e) = st.save() {
+                eprintln!("save state: {e:#}");
             }
         }
         if run_today {
@@ -392,13 +463,14 @@ fn parse_price_cmd(text: &str) -> PriceCmd {
     }
 }
 
-/// Answer `/status`, `/start`, `/refresh`, and `/price` for configured recipients.
+/// Answer `/status`, `/start`, `/refresh`, `/price`, and `/test` for configured recipients.
 #[allow(clippy::too_many_arguments)]
 async fn answer_start(
     bot: tg::Bot,
     chats: Vec<i64>,
     refresh: Arc<tokio::sync::Notify>,
     force_today: Arc<AtomicBool>,
+    test_chat: Arc<AtomicI64>,
     max_price: Arc<AtomicU32>,
     default_price: u32,
     price_changed: Arc<tokio::sync::Notify>,
@@ -419,6 +491,14 @@ async fn answer_start(
                         force_today.store(true, Ordering::Relaxed);
                         refresh.notify_one();
                         bot.send(m.chat.id, "🔄 Перевіряю всі оголошення за сьогодні…").await.ok();
+                    } else if text.starts_with("/test") {
+                        if !agy_enabled {
+                            bot.send(m.chat.id, "⚠️ agy-runner вимкнено (перевірте AGY_RUNNER_URL та AGY_RUNNER_TOKEN).").await.ok();
+                        } else {
+                            test_chat.store(m.chat.id, Ordering::Relaxed);
+                            refresh.notify_one();
+                            bot.send(m.chat.id, "🧪 Шукаю останні 3 оголошення з ❔ та перевіряю через Gemini…").await.ok();
+                        }
                     } else if text.starts_with("/price") {
                         let reply = match parse_price_cmd(text) {
                             PriceCmd::Show => format!(
@@ -451,7 +531,8 @@ async fn answer_start(
                         let help = "👋 Бот оренди квартир у Львові (Франківський р-н).\n\n\
                             /status — статус бота та поточні фільтри\n\
                             /refresh — підтягнути непереглянуті оголошення за сьогодні\n\
-                            /price [сума|reset] — показати або змінити ліміт ціни в грн";
+                            /price [сума|reset] — показати або змінити ліміт ціни в грн\n\
+                            /test — перевірити останні 3 оголошення з ❔ через Gemini";
                         if let Err(e) = bot.send(m.chat.id, help).await {
                             eprintln!("/start reply to {}: {e:#}", m.chat.id);
                         }
@@ -464,6 +545,97 @@ async fn answer_start(
             }
         }
     }
+}
+
+/// Run a live `agy-runner` check on the last 3 recent listings that had undetected `❔` fields,
+/// without mutating watcher state, and send the results to `chat`.
+async fn run_agy_test(
+    user: &userbot::Userbot,
+    bot: &tg::Bot,
+    chat: i64,
+    sources: &[userbot::Source],
+    cfg: &config::Config,
+    rates: Option<Rates>,
+    agy: Option<&agy::Client>,
+) -> Result<()> {
+    const LIMIT: usize = 3;
+    let Some(client) = agy else {
+        bot.send(chat, "⚠️ agy-runner вимкнено.").await?;
+        return Ok(());
+    };
+    let mut exact: Vec<Listing> = Vec::new();
+    let mut fallback: Vec<Listing> = Vec::new();
+    for src in sources {
+        let posts = match user.newest(src, 100).await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("/test @{}: {e:#}", src.name);
+                continue;
+            }
+        };
+        for l in posts {
+            if l.text.trim().is_empty() || filter::is_seeker(&l.text) {
+                continue;
+            }
+            let p = l.facts.clone().unwrap_or_else(|| parse::parse(&l.text));
+            let place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
+            if p.rented || p.not_flat {
+                continue;
+            }
+            let missing = listing::missing_fields(&p, &place, l.phone.as_deref(), &l.url);
+            if !missing.is_empty() && filter::decide(&l.text, &p, &place, &cfg.filter, rates).is_ok() {
+                exact.push(l);
+                if exact.len() >= LIMIT {
+                    break;
+                }
+            } else if fallback.len() < LIMIT
+                && !p.rooms.is_some_and(|r| !cfg.filter.rooms.contains(&r))
+                && agy::should_fallback(&l.text, &p, &place, l.phone.as_deref(), &l.url)
+            {
+                fallback.push(l);
+            }
+        }
+        if exact.len() >= LIMIT {
+            break;
+        }
+    }
+    let mut picked = exact;
+    for l in fallback {
+        if picked.len() >= LIMIT {
+            break;
+        }
+        picked.push(l);
+    }
+    if picked.is_empty() {
+        bot.send(chat, "🧪 Не знайдено оголошень із ❔ серед останніх повідомлень.").await?;
+        return Ok(());
+    }
+    let total = picked.len();
+    for (i, l) in picked.into_iter().enumerate() {
+        if i > 0 {
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+        }
+        let mut p = l.facts.clone().unwrap_or_else(|| parse::parse(&l.text));
+        let mut place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
+        let mut phone = l.phone.clone();
+        let before = (p.clone(), place.clone(), phone.clone());
+        let missing_before = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
+        let idx = i + 1;
+        let msg = match client.analyze(&l.text, &missing_before).await {
+            Ok(res) => match agy::merge(&mut p, &mut place, &mut phone, res) {
+                Ok(()) => {
+                    let improved = (&p, &place, &phone) != (&before.0, &before.1, &before.2);
+                    let missing_after = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
+                    let card = l.card_with_phone(&p, &place, phone.as_deref(), rates, improved);
+                    format!("🧪 /test {idx}/{total} (❔ {} → {})\n\n{card}", missing_before.len(), missing_after.len())
+                }
+                Err(skip) => format!("🧪 /test {idx}/{total} — Gemini відсіяв ({skip:?})\n🔗 {}", l.url),
+            },
+            Err(e) => format!("🧪 /test {idx}/{total} — ❌ помилка agy-runner: {e:#}\n🔗 {}", l.url),
+        };
+        bot.send(chat, &msg).await?;
+    }
+    Ok(())
 }
 
 /// Print or send (~1 msg/s, the Bot API limit per chat) a batch of cards.
@@ -491,14 +663,18 @@ async fn check_lun(
     cfg: &config::Config,
     rates: Option<Rates>,
     st: &mut state::State,
+    agy: Option<&agy::Client>,
 ) -> Result<()> {
     let marker = format!("lun:{page}");
     let first_run = !st.last_seen.contains_key(&marker);
     let mut sent = 0;
     // Oldest first, so the chat reads in posting order.
     for l in lun::fetch(http, page).await?.iter().rev() {
-        if let Ok(card) = evaluate(l, cfg, rates, st) {
+        if let Ok(card) = evaluate_with_agy(l, cfg, rates, st, agy).await {
             if !first_run || sent < FIRST_RUN {
+                if sent > 0 {
+                    tokio::time::sleep(Duration::from_millis(1100)).await;
+                }
                 deliver(user, bot, chats, l, &card).await?;
                 sent += 1;
             }
@@ -506,6 +682,26 @@ async fn check_lun(
     }
     st.last_seen.insert(marker, 1);
     st.save()
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn format_gap(secs: i64) -> String {
+    let secs = secs.max(0);
+    let days = secs / 86400;
+    let hours = (secs % 86400) / 3600;
+    let mins = (secs % 3600) / 60;
+    match (days, hours, mins) {
+        (d, h, _) if d > 0 => format!("{d}d {h}h"),
+        (_, h, m) if h > 0 => format!("{h}h {m}m"),
+        (_, _, m) if m > 0 => format!("{m}m"),
+        _ => format!("{secs}s"),
+    }
 }
 
 /// Midnight in Kyiv (UTC+2) as unix seconds for the given timestamp.
@@ -546,6 +742,7 @@ async fn check_today(
 }
 
 /// Send new matching posts of one source; remember progress after each post.
+/// Returns `(reviewed, sent)`.
 #[allow(clippy::too_many_arguments)]
 async fn check(
     user: &userbot::Userbot,
@@ -556,21 +753,29 @@ async fn check(
     rates: Option<Rates>,
     st: &mut state::State,
     agy: Option<&agy::Client>,
-) -> Result<()> {
+    offline_since: Option<i64>,
+) -> Result<(usize, usize)> {
     let after = st.last_seen.get(&src.name).copied();
-    for l in user.fetch(src, after, FIRST_RUN).await? {
+    let listings = user.fetch(src, after, offline_since, FIRST_RUN).await?;
+    let reviewed = listings.len();
+    let mut sent = 0;
+    for l in listings {
         if let Ok(card) = evaluate_with_agy(&l, cfg, rates, st, agy).await {
+            if sent > 0 {
+                tokio::time::sleep(Duration::from_millis(1100)).await;
+            }
             deliver(user, bot, chats, &l, &card).await?;
+            sent += 1;
         }
         st.last_seen.insert(src.name.clone(), l.id);
         st.save()?;
     }
-    Ok(())
+    Ok((reviewed, sent))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PriceCmd, parse_price_cmd};
+    use super::{PriceCmd, format_gap, parse_price_cmd};
 
     #[test]
     fn price_command_parsing() {
@@ -580,5 +785,13 @@ mod tests {
         assert!(matches!(parse_price_cmd("/price reset"), PriceCmd::Reset));
         assert!(matches!(parse_price_cmd("/price 0"), PriceCmd::Invalid));
         assert!(matches!(parse_price_cmd("/price abc"), PriceCmd::Invalid));
+    }
+
+    #[test]
+    fn offline_gap_formatting() {
+        assert_eq!(format_gap(45), "45s");
+        assert_eq!(format_gap(900), "15m");
+        assert_eq!(format_gap(3 * 3600 + 12 * 60), "3h 12m");
+        assert_eq!(format_gap(2 * 86400 + 5 * 3600), "2d 5h");
     }
 }
