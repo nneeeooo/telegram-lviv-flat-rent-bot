@@ -101,12 +101,27 @@ async fn evaluate_with_agy(
         {
             let before = (p.clone(), place.clone(), phone.clone());
             let missing = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
-            match client.analyze(&l.text, &missing).await {
-                Ok(res) => {
+            let now = now_unix();
+            let reused = agy::active_session(st.agy_session_id.as_deref(), st.agy_session_started_unix, now)
+                .map(str::to_string);
+            match client.analyze(&l.text, &missing, reused.as_deref()).await {
+                Ok((res, conv_id)) => {
+                    if reused.is_none() {
+                        if let Some(id) = conv_id {
+                            st.agy_session_id = Some(id);
+                            st.agy_session_started_unix = Some(now);
+                        }
+                    }
                     agy::merge(&mut p, &mut place, &mut phone, res)?;
                     gemini_improved = (&p, &place, &phone) != (&before.0, &before.1, &before.2);
                 }
-                Err(e) => eprintln!("agy {}: {e:#}", l.id),
+                Err(e) => {
+                    if reused.is_some() {
+                        st.agy_session_id = None;
+                        st.agy_session_started_unix = None;
+                    }
+                    eprintln!("agy {}: {e:#}", l.id);
+                }
             }
         }
     }
@@ -371,7 +386,7 @@ async fn main() -> Result<()> {
         }
         let run_test_chat = test_chat.swap(0, Ordering::Relaxed);
         if run_test_chat != 0 {
-            if let Err(e) = run_agy_test(&user, &bot, run_test_chat, &sources, &cfg, rates, agy.as_ref()).await {
+            if let Err(e) = run_agy_test(&user, &bot, run_test_chat, &sources, &cfg, rates, &mut st, agy.as_ref()).await {
                 eprintln!("/test: {e:#}");
                 bot.send(run_test_chat, &format!("❌ Помилка /test: {e:#}")).await.ok();
             }
@@ -548,7 +563,8 @@ async fn answer_start(
 }
 
 /// Run a live `agy-runner` check on the last 3 recent listings that had undetected `❔` fields,
-/// without mutating watcher state, and send the results to `chat`.
+/// without mutating `last_seen`/`sent`, and send the results to `chat`.
+#[allow(clippy::too_many_arguments)]
 async fn run_agy_test(
     user: &userbot::Userbot,
     bot: &tg::Bot,
@@ -556,6 +572,7 @@ async fn run_agy_test(
     sources: &[userbot::Source],
     cfg: &config::Config,
     rates: Option<Rates>,
+    st: &mut state::State,
     agy: Option<&agy::Client>,
 ) -> Result<()> {
     const LIMIT: usize = 3;
@@ -621,17 +638,36 @@ async fn run_agy_test(
         let before = (p.clone(), place.clone(), phone.clone());
         let missing_before = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
         let idx = i + 1;
-        let msg = match client.analyze(&l.text, &missing_before).await {
-            Ok(res) => match agy::merge(&mut p, &mut place, &mut phone, res) {
-                Ok(()) => {
-                    let improved = (&p, &place, &phone) != (&before.0, &before.1, &before.2);
-                    let missing_after = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
-                    let card = l.card_with_phone(&p, &place, phone.as_deref(), rates, improved);
-                    format!("🧪 /test {idx}/{total} (❔ {} → {})\n\n{card}", missing_before.len(), missing_after.len())
+        let now = now_unix();
+        let reused = agy::active_session(st.agy_session_id.as_deref(), st.agy_session_started_unix, now)
+            .map(str::to_string);
+        let msg = match client.analyze(&l.text, &missing_before, reused.as_deref()).await {
+            Ok((res, conv_id)) => {
+                if reused.is_none() {
+                    if let Some(id) = conv_id {
+                        st.agy_session_id = Some(id);
+                        st.agy_session_started_unix = Some(now);
+                        st.save().ok();
+                    }
                 }
-                Err(skip) => format!("🧪 /test {idx}/{total} — Gemini відсіяв ({skip:?})\n🔗 {}", l.url),
-            },
-            Err(e) => format!("🧪 /test {idx}/{total} — ❌ помилка agy-runner: {e:#}\n🔗 {}", l.url),
+                match agy::merge(&mut p, &mut place, &mut phone, res) {
+                    Ok(()) => {
+                        let improved = (&p, &place, &phone) != (&before.0, &before.1, &before.2);
+                        let missing_after = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
+                        let card = l.card_with_phone(&p, &place, phone.as_deref(), rates, improved);
+                        format!("🧪 /test {idx}/{total} (❔ {} → {})\n\n{card}", missing_before.len(), missing_after.len())
+                    }
+                    Err(skip) => format!("🧪 /test {idx}/{total} — Gemini відсіяв ({skip:?})\n🔗 {}", l.url),
+                }
+            }
+            Err(e) => {
+                if reused.is_some() {
+                    st.agy_session_id = None;
+                    st.agy_session_started_unix = None;
+                    st.save().ok();
+                }
+                format!("🧪 /test {idx}/{total} — ❌ помилка agy-runner: {e:#}\n🔗 {}", l.url)
+            }
         };
         bot.send(chat, &msg).await?;
     }

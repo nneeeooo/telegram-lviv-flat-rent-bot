@@ -13,6 +13,14 @@ use std::time::{Duration, Instant};
 
 const MAX_CALLS_PER_WINDOW: usize = 20;
 const RATE_WINDOW: Duration = Duration::from_secs(600);
+/// Reuse one `agy-runner` conversation for 7 days, then rotate (old chats stay archived in `agy`).
+pub const SESSION_TTL_SECS: i64 = 7 * 86400;
+
+pub fn active_session<'a>(id: Option<&'a str>, started_unix: Option<i64>, now_unix: i64) -> Option<&'a str> {
+    let id = id.map(str::trim).filter(|s| !s.is_empty())?;
+    let started = started_unix?;
+    (now_unix.saturating_sub(started) < SESSION_TTL_SECS).then_some(id)
+}
 
 #[derive(Clone)]
 pub struct Client {
@@ -75,7 +83,12 @@ impl Client {
         true
     }
 
-    pub async fn analyze(&self, text: &str, missing: &[&str]) -> Result<AgyResult> {
+    pub async fn analyze(
+        &self,
+        text: &str,
+        missing: &[&str],
+        session_id: Option<&str>,
+    ) -> Result<(AgyResult, Option<String>)> {
         if has_injection_attempt(text) {
             bail!("blocked suspected prompt injection or exploit payload");
         }
@@ -130,17 +143,22 @@ impl Client {
             "required": ["is_offer", "rented", "not_flat", "in_frankivskyi", "studio", "heating", "seller"]
         });
 
+        let mut payload = json!({
+            "prompt": prompt,
+            "json_schema": schema,
+            "effort": "medium",
+            "timeout": 45
+        });
+        if let Some(id) = session_id {
+            payload["conversation_id"] = json!(id);
+        }
+
         let resp = self
             .http
             .post(format!("{}/extract", self.url))
             .bearer_auth(&self.token)
-            .timeout(Duration::from_secs(75))
-            .json(&json!({
-                "prompt": prompt,
-                "json_schema": schema,
-                "effort": "medium",
-                "timeout": 60
-            }))
+            .timeout(Duration::from_secs(65))
+            .json(&payload)
             .send()
             .await
             .context("agy-runner request")?;
@@ -151,7 +169,12 @@ impl Client {
             bail!("agy-runner {status}: {}", body["error"].as_str().unwrap_or("failed"));
         }
 
-        extract_result(&body["result"]).context("parse agy-runner structured output")
+        let conv_id = body["result"]["conversation_id"]
+            .as_str()
+            .or_else(|| body["result"]["session_id"].as_str())
+            .map(String::from);
+        let parsed = extract_result(&body["result"]).context("parse agy-runner structured output")?;
+        Ok((parsed, conv_id))
     }
 }
 
@@ -507,6 +530,15 @@ mod tests {
         assert!(!should_fallback(no_phone, &p3, &pl3, None, "https://www.olx.ua/d/uk/obyavlenie/x.html"));
         // Same post on Telegram channel (doesn't hide phone) -> triggers fallback for missing phone.
         assert!(should_fallback(no_phone, &p3, &pl3, None, "https://t.me/c/1"));
+    }
+
+    #[test]
+    fn active_session_rotates_after_seven_days() {
+        let start = 1_700_000_000;
+        assert_eq!(active_session(Some("abc-12345678"), Some(start), start + 3600), Some("abc-12345678"));
+        assert_eq!(active_session(Some("abc-12345678"), Some(start), start + SESSION_TTL_SECS - 1), Some("abc-12345678"));
+        assert_eq!(active_session(Some("abc-12345678"), Some(start), start + SESSION_TTL_SECS), None);
+        assert_eq!(active_session(None, Some(start), start + 10), None);
     }
 
     #[test]

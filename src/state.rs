@@ -18,6 +18,11 @@ pub struct State {
     /// Unix timestamp (seconds) of the last successful poll, used to detect and catch up offline gaps.
     #[serde(default)]
     pub last_active_unix: Option<i64>,
+    /// Weekly `agy-runner` conversation id (rotated after 7 days; old ones stay in agy for archival).
+    #[serde(default)]
+    pub agy_session_id: Option<String>,
+    #[serde(default)]
+    pub agy_session_started_unix: Option<i64>,
     #[serde(skip)]
     path: PathBuf,
 }

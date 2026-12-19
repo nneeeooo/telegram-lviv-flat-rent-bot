@@ -41,6 +41,24 @@ pub(crate) fn hides_phone(url: &str) -> bool {
     url.contains("olx.") || url.contains("dom.ria.com")
 }
 
+/// True when an OLX / Dom.ria listing flags a brand-new (~1 day old) seller account.
+fn is_new_account(url: &str, text: &str) -> bool {
+    if !hides_phone(url) {
+        return false;
+    }
+    let t = crate::parse::normalize(text);
+    if t.contains("акаунт щойно створений") || t.contains("аккаунт щойно створений") {
+        return true;
+    }
+    static ONE_DAY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?:акаунт|аккаунт|профіл|зареєстр|на olx|на dom\.?ria)[^\n]{0,30}(?:щойно створен|1\s*день|1\s*дн\.|сьогодні)",
+        )
+        .unwrap()
+    });
+    ONE_DAY.is_match(&t)
+}
+
 /// Names of fields that would appear as `❔ не вказано` on the card.
 pub fn missing_fields(p: &Parsed, place: &Place, phone: Option<&str>, url: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
@@ -181,13 +199,18 @@ impl Listing {
 
         let link = vec![format!("🔗 {}", self.url)];
         let missing: Vec<String> = missing.into_iter().map(String::from).collect();
+        let warning: Vec<String> = if is_new_account(&self.url, &self.text) {
+            vec!["⚠️ підозрілий акаунт: щойно створений (можливо шахраї)".to_string()]
+        } else {
+            Vec::new()
+        };
         let gemini: Vec<String> = if gemini_improved {
             vec!["🤖 перевірено Gemini".to_string()]
         } else {
             Vec::new()
         };
         let source: Vec<String> = [self.source].into_iter().filter(|s| !s.is_empty()).map(String::from).collect();
-        [source, head, flat, contact, link, missing, gemini]
+        [source, head, flat, contact, link, missing, warning, gemini]
             .into_iter()
             .filter(|b| !b.is_empty())
             .map(|b| b.join("\n"))
@@ -264,5 +287,21 @@ mod tests {
         let l = Listing { url: "https://t.me/c/7".into(), text: text.into(), source: "⭐️ Viktor", ..Default::default() };
         let card = l.card_with_phone(&parse(text), &place(text), None, None, true);
         assert!(card.ends_with("\n\n🤖 перевірено Gemini"));
+    }
+
+    #[test]
+    fn card_flags_new_olx_and_domria_accounts_above_gemini() {
+        let text = "17 500 грн\nФранківський район · вул. Сахарова\nКімнат — 2\nПлоща — 47 м²\nПоверх — 4 з 5\n\n\
+                    Можливо власник: акаунт щойно створений. Про комісію уточни при дзвінку\nOLX";
+        let olx = Listing { url: "https://www.olx.ua/d/uk/obyavlenie/x.html".into(), text: text.into(), ..Default::default() };
+        let card = olx.card_with_phone(&parse(text), &place(text), None, None, true);
+        assert!(card.ends_with("\n\n⚠️ підозрілий акаунт: щойно створений (можливо шахраї)\n\n🤖 перевірено Gemini"));
+
+        let domria = Listing { url: "https://dom.ria.com/uk/realty-x-1.html".into(), text: text.into(), ..Default::default() };
+        assert!(domria.card(&parse(text), &place(text), None).contains("⚠️ підозрілий акаунт"));
+
+        // Non-OLX/Dom.ria post should not get the OLX/Dom.ria new-account warning.
+        let tg = Listing { url: "https://t.me/c/7".into(), text: text.into(), ..Default::default() };
+        assert!(!tg.card(&parse(text), &place(text), None).contains("⚠️ підозрілий акаунт"));
     }
 }
