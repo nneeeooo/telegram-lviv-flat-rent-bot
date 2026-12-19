@@ -250,11 +250,13 @@ async fn evaluate_with_agy(
     Ok((card, l.buttons(&place, coords)))
 }
 
-/// Max photos attached to one delivered Telegram album (Gemini inspects up to 10).
-const DELIVERY_MAX_PHOTOS: usize = 5;
+/// Max photos attached to one delivered Telegram album (Telegram max is 10).
+const DELIVERY_MAX_PHOTOS: usize = 10;
 
-/// Send a card to every chat: if the listing has photos, send the photo album first (no caption) and
-/// then send the card text right below with inline buttons (`[source]` + `[🗺️ Maps]`).
+/// Send a card to every chat:
+/// - 1 photo + short card (<=1000 chars): single `sendPhoto` with caption + inline buttons.
+/// - 2..=10 photos: `sendMediaGroup` album (up to 10 photos; Telegram forbids inline buttons on albums),
+///   followed immediately by card text + inline buttons (`[source]` + `[🗺️ Maps]`).
 async fn deliver(
     user: &userbot::Userbot,
     bot: &tg::Bot,
@@ -278,12 +280,23 @@ async fn deliver(
     let mut last_err = None;
     let mut delivered = 0;
     for &chat in chats {
-        if !photos.is_empty() {
-            if let Err(e) = bot.send_photos(chat, "", &photos).await {
-                eprintln!("album of {} to {chat}: {e:#}", l.id);
+        let sent = if photos.len() == 1 && card.chars().count() <= 1000 {
+            match bot.send_photo_buttons(chat, card, &photos[0], buttons).await {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    eprintln!("photo of {} to {chat}: {e:#}", l.id);
+                    bot.send_buttons(chat, card, buttons).await
+                }
             }
-        }
-        match bot.send_buttons(chat, card, buttons).await {
+        } else {
+            if !photos.is_empty() {
+                if let Err(e) = bot.send_photos(chat, "", &photos).await {
+                    eprintln!("album of {} to {chat}: {e:#}", l.id);
+                }
+            }
+            bot.send_buttons(chat, card, buttons).await
+        };
+        match sent {
             Ok(()) => delivered += 1,
             Err(e) => {
                 eprintln!("card {} to {chat}: {e:#}", l.id);

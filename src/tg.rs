@@ -152,6 +152,34 @@ impl Bot {
         self.call(method, Body::Photos { chat, caption, photos }).await.map(|_| ())
     }
 
+    /// Single photo with caption + inline URL buttons (Telegram only supports reply_markup on 1 photo, not albums).
+    pub async fn send_photo_buttons(
+        &self,
+        chat: i64,
+        caption: &str,
+        photo: &PhotoData,
+        buttons: &[(String, String)],
+    ) -> Result<()> {
+        let mut form = photo_form(chat, caption, std::slice::from_ref(photo));
+        if !buttons.is_empty() {
+            let row: Vec<_> = buttons.iter().map(|(label, url)| json!({"text": label, "url": url})).collect();
+            form = form.text("reply_markup", json!({"inline_keyboard": [row]}).to_string());
+        }
+        let r: Resp = self
+            .http
+            .post(format!("{}/sendPhoto", self.base))
+            .multipart(form)
+            .send()
+            .await?
+            .json()
+            .await?;
+        if r.ok {
+            Ok(())
+        } else {
+            bail!("sendPhoto: {}", r.description.unwrap_or_default())
+        }
+    }
+
     /// POST a method; on 429 waits `retry_after` once and retries.
     async fn call(&self, method: &str, body: Body<'_>) -> Result<Option<serde_json::Value>> {
         for _ in 0..2 {
