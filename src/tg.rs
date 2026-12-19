@@ -49,6 +49,18 @@ pub struct Message {
 pub struct ReplyMessage {
     pub text: Option<String>,
     pub caption: Option<String>,
+    pub reply_markup: Option<InlineKeyboard>,
+}
+
+#[derive(Deserialize)]
+pub struct InlineKeyboard {
+    #[serde(default)]
+    pub inline_keyboard: Vec<Vec<InlineButton>>,
+}
+
+#[derive(Deserialize)]
+pub struct InlineButton {
+    pub url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +89,20 @@ impl Bot {
     /// Text message; Telegram shows the link preview of the first URL.
     pub async fn send(&self, chat: i64, text: &str) -> Result<()> {
         self.call("sendMessage", Body::Json(json!({"chat_id": chat, "text": text}))).await.map(|_| ())
+    }
+
+    /// Text message with a single row of inline URL buttons and link preview disabled.
+    pub async fn send_buttons(&self, chat: i64, text: &str, buttons: &[(String, String)]) -> Result<()> {
+        let mut payload = json!({
+            "chat_id": chat,
+            "text": text,
+            "disable_web_page_preview": true
+        });
+        if !buttons.is_empty() {
+            let row: Vec<_> = buttons.iter().map(|(label, url)| json!({"text": label, "url": url})).collect();
+            payload["reply_markup"] = json!({"inline_keyboard": [row]});
+        }
+        self.call("sendMessage", Body::Json(payload)).await.map(|_| ())
     }
 
     /// Send a text message and return its `message_id` (for live progress edits).
@@ -151,13 +177,13 @@ fn photo_form(chat: i64, caption: &str, photos: &[PhotoData]) -> Form {
     let part = |b: &Vec<u8>, i: usize| Part::bytes(b.clone()).file_name(format!("p{i}.jpg")).mime_str("image/jpeg").unwrap();
     let form = Form::new().text("chat_id", chat.to_string());
     if photos.len() == 1 {
-        let form = form.text("caption", caption.to_string());
+        let form = if caption.is_empty() { form } else { form.text("caption", caption.to_string()) };
         return match &photos[0] {
             PhotoData::Bytes(b) => form.part("photo", part(b, 0)),
             PhotoData::Url(u) => form.text("photo", u.clone()),
         };
     }
-    // Album: caption on the first item shows under the whole album.
+    // Album: caption on the first item shows under the whole album (omitted when empty).
     let media: Vec<_> = photos
         .iter()
         .enumerate()
@@ -167,7 +193,7 @@ fn photo_form(chat: i64, caption: &str, photos: &[PhotoData]) -> Form {
                 PhotoData::Url(u) => u.clone(),
             };
             let mut m = json!({"type": "photo", "media": src});
-            if i == 0 {
+            if i == 0 && !caption.is_empty() {
                 m["caption"] = json!(caption);
             }
             m

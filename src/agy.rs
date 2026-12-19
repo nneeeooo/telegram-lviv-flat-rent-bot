@@ -671,13 +671,12 @@ mod tests {
         let ph2 = crate::parse::phone(no_heating);
         assert!(should_fallback(no_heating, &p2, &pl2, ph2.as_deref(), "https://t.me/c/1"));
 
-        // Missing phone on OLX is expected (OLX hides phone) -> no fallback if everything else is present.
+        // Missing phone is no longer flagged on the card -> no fallback if everything else is present.
         let no_phone = "Оренда 2-кімн, вул. Коновальця 5\n3/9 поверх 47 м²\nІндивідуальне опалення\nЦіна 18000 грн\n#Власник";
         let p3 = parse(no_phone);
         let pl3 = zone::place(no_phone);
         assert!(!should_fallback(no_phone, &p3, &pl3, None, "https://www.olx.ua/d/uk/obyavlenie/x.html"));
-        // Same post on Telegram channel (doesn't hide phone) -> triggers fallback for missing phone.
-        assert!(should_fallback(no_phone, &p3, &pl3, None, "https://t.me/c/1"));
+        assert!(!should_fallback(no_phone, &p3, &pl3, None, "https://t.me/c/1"));
     }
 
     #[test]

@@ -288,7 +288,7 @@ impl Source {
             url,
             text: m.text().to_string(),
             photos,
-            send_album: !self.is_channel,
+            send_album: true,
             phone,
             source,
             place,

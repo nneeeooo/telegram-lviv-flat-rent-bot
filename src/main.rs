@@ -129,7 +129,7 @@ async fn evaluate_with_agy(
     http: &reqwest::Client,
     bot: &tg::Bot,
     progress_chats: &[i64],
-) -> Result<String, Skip> {
+) -> Result<(String, Vec<(String, String)>), Skip> {
     let mut p = l.facts.clone().unwrap_or_else(|| parse::parse(&l.text));
     let mut place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
     let mut phone = l.phone.clone();
@@ -237,7 +237,7 @@ async fn evaluate_with_agy(
         }
     }
 
-    Ok(l.card_full(
+    let card = l.card_full(
         &p,
         &place,
         phone.as_deref(),
@@ -246,17 +246,23 @@ async fn evaluate_with_agy(
         &text_notes,
         coords,
         Some(cfg.filter.max_price_uah),
-    ))
+    );
+    Ok((card, l.buttons(&place, coords)))
 }
 
 /// Max photos attached to one delivered Telegram album (Gemini inspects up to 10).
 const DELIVERY_MAX_PHOTOS: usize = 5;
 
-/// Send a card to every chat: with the listing's album photos if `l.send_album` is true (bot sources, LUN),
-/// else as text with link preview. A failed photo download or upload falls back to text, so a flat is never lost
-/// for a photo. One chat failing (e.g. a recipient blocked the bot) does not stop the others; the call
-/// fails only if no chat got the card, so the watcher retries it next poll.
-async fn deliver(user: &userbot::Userbot, bot: &tg::Bot, chats: &[i64], l: &Listing, card: &str) -> Result<()> {
+/// Send a card to every chat: if the listing has photos, send the photo album first (no caption) and
+/// then send the card text right below with inline buttons (`[source]` + `[🗺️ Maps]`).
+async fn deliver(
+    user: &userbot::Userbot,
+    bot: &tg::Bot,
+    chats: &[i64],
+    l: &Listing,
+    card: &str,
+    buttons: &[(String, String)],
+) -> Result<()> {
     let mut photos = Vec::new();
     if l.send_album {
         for p in l.photos.iter().take(DELIVERY_MAX_PHOTOS) {
@@ -271,25 +277,13 @@ async fn deliver(user: &userbot::Userbot, bot: &tg::Bot, chats: &[i64], l: &List
     }
     let mut last_err = None;
     let mut delivered = 0;
-    let long_caption = card.chars().count() > 1000;
     for &chat in chats {
-        let sent = if photos.is_empty() {
-            bot.send(chat, card).await
-        } else if long_caption {
-            // Telegram album captions cap at 1024 chars: send photos with short header, then full card.
-            let header = format!("{}\n🔗 {}", l.source, l.url);
-            bot.send_photos(chat, &header, &photos).await.ok();
-            bot.send(chat, card).await
-        } else {
-            match bot.send_photos(chat, card, &photos).await {
-                Ok(()) => Ok(()),
-                Err(e) => {
-                    eprintln!("album of {} to {chat}: {e:#}", l.id);
-                    bot.send(chat, card).await
-                }
+        if !photos.is_empty() {
+            if let Err(e) = bot.send_photos(chat, "", &photos).await {
+                eprintln!("album of {} to {chat}: {e:#}", l.id);
             }
-        };
-        match sent {
+        }
+        match bot.send_buttons(chat, card, buttons).await {
             Ok(()) => delivered += 1,
             Err(e) => {
                 eprintln!("card {} to {chat}: {e:#}", l.id);
@@ -362,7 +356,8 @@ async fn main() -> Result<()> {
             println!("@{name}: {} posts in {days} d, {} pass. Skipped: {skipped:?}", all.len(), cards.len());
             for (l, card) in &cards {
                 if send {
-                    deliver(&user, &bot, &chats, l, card).await?;
+                    let place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
+                    deliver(&user, &bot, &chats, l, card, &l.buttons(&place, l.coords)).await?;
                     tokio::time::sleep(Duration::from_millis(1100)).await; // Bot API: ~1 msg/s per chat
                 } else {
                     println!("---\n{card}");
@@ -633,11 +628,13 @@ async fn answer_start(
                         refresh.notify_one();
                         bot.send(m.chat.id, "🔄 Перевіряю всі оголошення за сьогодні…").await.ok();
                     } else if text.starts_with("/test") {
-                        let replied = m
-                            .reply_to_message
-                            .as_ref()
-                            .and_then(|r| r.text.as_deref().or(r.caption.as_deref()));
-                        match replied.and_then(extract_card_url) {
+                        let url = m.reply_to_message.as_ref().and_then(|r| {
+                            r.reply_markup
+                                .as_ref()
+                                .and_then(|k| k.inline_keyboard.iter().flatten().find_map(|b| b.url.clone()))
+                                .or_else(|| r.text.as_deref().or(r.caption.as_deref()).and_then(extract_card_url))
+                        });
+                        match url {
                             Some(url) => {
                                 *test_req.lock().expect("test lock") = Some((m.chat.id, url));
                                 refresh.notify_one();
@@ -776,7 +773,7 @@ async fn run_reply_test(
         st.save().ok();
     }
     match res {
-        Ok(card) => deliver(user, bot, &[chat], &l, &card).await?,
+        Ok((card, buttons)) => deliver(user, bot, &[chat], &l, &card, &buttons).await?,
         Err(skip) => bot.send(chat, &format!("🧪 Перевірка: пост відсіяно ({skip:?})\n🔗 {}", l.url)).await?,
     }
     Ok(())
@@ -786,7 +783,8 @@ async fn run_reply_test(
 async fn send_cards(user: &userbot::Userbot, bot: &tg::Bot, chats: &[i64], cards: &[(&Listing, String)], send: bool) -> Result<()> {
     for (l, card) in cards {
         if send {
-            deliver(user, bot, chats, l, card).await?;
+            let place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
+            deliver(user, bot, chats, l, card, &l.buttons(&place, l.coords)).await?;
             tokio::time::sleep(Duration::from_millis(1100)).await;
         } else {
             println!("---\n{card}");
@@ -815,12 +813,12 @@ async fn check_lun(
     // Oldest first, so the chat reads in posting order.
     for l in lun::fetch(http, page).await?.iter().rev() {
         let show_progress = if !first_run || sent < FIRST_RUN { chats } else { &[] };
-        if let Ok(card) = evaluate_with_agy(l, cfg, rates, st, agy, user, http, bot, show_progress).await {
+        if let Ok((card, buttons)) = evaluate_with_agy(l, cfg, rates, st, agy, user, http, bot, show_progress).await {
             if !first_run || sent < FIRST_RUN {
                 if sent > 0 {
                     tokio::time::sleep(Duration::from_millis(1100)).await;
                 }
-                deliver(user, bot, chats, l, &card).await?;
+                deliver(user, bot, chats, l, &card, &buttons).await?;
                 sent += 1;
             }
         }
@@ -873,8 +871,8 @@ async fn check_today(
     let since = today_start_unix(now);
     let mut sent = 0;
     for l in user.fetch_since(src, since).await? {
-        if let Ok(card) = evaluate_with_agy(&l, cfg, rates, st, agy, user, http, bot, chats).await {
-            deliver(user, bot, chats, &l, &card).await?;
+        if let Ok((card, buttons)) = evaluate_with_agy(&l, cfg, rates, st, agy, user, http, bot, chats).await {
+            deliver(user, bot, chats, &l, &card, &buttons).await?;
             tokio::time::sleep(Duration::from_millis(1100)).await;
             sent += 1;
         }
@@ -907,11 +905,11 @@ async fn check(
     let reviewed = listings.len();
     let mut sent = 0;
     for l in listings {
-        if let Ok(card) = evaluate_with_agy(&l, cfg, rates, st, agy, user, http, bot, chats).await {
+        if let Ok((card, buttons)) = evaluate_with_agy(&l, cfg, rates, st, agy, user, http, bot, chats).await {
             if sent > 0 {
                 tokio::time::sleep(Duration::from_millis(1100)).await;
             }
-            deliver(user, bot, chats, &l, &card).await?;
+            deliver(user, bot, chats, &l, &card, &buttons).await?;
             sent += 1;
         }
         st.last_seen.insert(src.name.clone(), l.id);

@@ -90,9 +90,6 @@ pub fn missing_fields(p: &Parsed, place: &Place, phone: Option<&str>, url: &str)
     if p.seller == Seller::Unknown {
         out.push("seller");
     }
-    if phone.is_none() && !hides_phone(url) {
-        out.push("phone");
-    }
     out
 }
 
@@ -234,6 +231,29 @@ impl Listing {
     ///
     /// ❔ не вказано: опалення
     /// ```
+    /// Inline URL buttons for the card: `[source link]` and optional `[🗺️ Maps]`.
+    pub fn buttons(&self, place: &Place, coords: Option<(f64, f64)>) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let src_label = if self.url.starts_with("https://t.me/") {
+            "⭐️ Telegram"
+        } else if self.url.contains("dom.ria.com") {
+            "📘 Dom.ria"
+        } else if self.url.contains("rieltor.ua") || self.url.contains("lun.ua") {
+            "🦊 LUN"
+        } else if !self.source.is_empty() {
+            self.source
+        } else {
+            "🔗 Оголошення"
+        };
+        if !self.url.is_empty() {
+            out.push((src_label.to_string(), self.url.clone()));
+        }
+        if let Some(map) = maps_url(place, coords) {
+            out.push(("🗺️ Maps".to_string(), map));
+        }
+        out
+    }
+
     pub fn card(&self, p: &Parsed, place: &Place, rates: Option<Rates>) -> String {
         self.card_full(p, place, self.phone.as_deref(), rates, None, &[], self.coords, None)
     }
@@ -366,16 +386,6 @@ impl Listing {
             Seller::Unknown => missing.push("❔ не вказано: власник чи рієлтор"),
         }
 
-        match phone {
-            Some(phone) => contact.push(format!("📞 {phone}")),
-            None if !hides_phone(&self.url) => missing.push("❔ не вказано: телефон"),
-            None => {}
-        }
-
-        contact.push(format!("🔗 {}", self.url));
-        if let Some(map) = maps_url(place, coords) {
-            contact.push(format!("🗺️ {map}"));
-        }
         contact.extend(missing.into_iter().map(String::from));
 
         let mut source: Vec<String> = Vec::new();
@@ -420,9 +430,12 @@ mod tests {
             card,
             "💰 550 $ ≈ 24 750 грн\n📍 вул. Євгена Коновальця · Франківський р-н\n\n\
              🏠 2 кімн. · 47 м²\n🪜 поверх 6 з 9\n🔥 індивідуальне опалення\n\n\
-             👤 власник\n📞 +380971312911\n🔗 https://t.me/c/7\n\
-             🗺️ https://www.google.com/maps/search/?api=1&query=%D0%B2%D1%83%D0%BB.+%D0%84%D0%B2%D0%B3%D0%B5%D0%BD%D0%B0+%D0%9A%D0%BE%D0%BD%D0%BE%D0%B2%D0%B0%D0%BB%D1%8C%D1%86%D1%8F%2C+%D0%9B%D1%8C%D0%B2%D1%96%D0%B2"
+             👤 власник"
         );
+        let btns = l.buttons(&place(text), None);
+        assert_eq!(btns.len(), 2);
+        assert_eq!(btns[0], ("⭐️ Telegram".into(), "https://t.me/c/7".into()));
+        assert_eq!(btns[1].0, "🗺️ Maps");
     }
 
     #[test]
@@ -432,11 +445,12 @@ mod tests {
                     Поверх — 5 з 5\n\n🐾 БЕЗ тварин\n🔥 електроопалення\n🧺 пральна машина\n\nРієлтор\nOLX";
         let l = Listing { id: 1, url: "https://www.olx.ua/d/uk/obyavlenie/x.html".into(), text: text.into(), ..Default::default() };
         let card = l.card(&parse(text), &place(text), Some(Rates { usd: 45.0, eur: 50.0 }));
-        assert!(card.starts_with(
+        assert_eq!(
+            card,
             "💰 450 $ ≈ 20 250 грн\n📍 вул. Героїв УПА · Франківський р-н\n\n\
              🏠 1 кімн. · 20 м²\n🪜 поверх 5 з 5\n🔥 індивідуальне опалення\n\n\
-             🤝 рієлтор\n🔗 https://www.olx.ua/d/uk/obyavlenie/x.html\n🗺️ https://www.google.com/maps/search/"
-        ));
+             🤝 рієлтор"
+        );
     }
 
     #[test]
@@ -453,9 +467,9 @@ mod tests {
         let card = l.card(&parse(text), &place(text), None);
         assert_eq!(
             card,
-            "📍 Франківський р-н\n\n🏠 студія 1 кімн.\n\n🔗 https://t.me/c/7\n\
+            "📍 Франківський р-н\n\n🏠 студія 1 кімн.\n\n\
              ❔ не вказано: ціна\n❔ не вказано: вулиця\n❔ не вказано: площа\n❔ не вказано: поверх\n\
-             ❔ не вказано: опалення\n❔ не вказано: власник чи рієлтор\n❔ не вказано: телефон"
+             ❔ не вказано: опалення\n❔ не вказано: власник чи рієлтор"
         );
     }
 
@@ -500,13 +514,12 @@ mod tests {
         assert!(card.starts_with("🧢 OLX · 🔴 "));
         assert!(card.contains("\n\n🚨 КАРТИНКА З ІНТЕРНЕТУ\n⚠️ підозрілий акаунт"));
         assert!(card.contains("🛠 Бабкин ремонт\n✅ Двоспальне ліжко\n🚩 Душ (немає ванни)"));
-        assert!(card.contains("🗺️ https://maps.google.com/?q=49.830000,24.004000"));
         assert!(card.contains("📸 Фото кімнат:\n✅ Вітальня\n✅ Спальня\n✅ Ванна\n✅ Кухня\n❔ Балкон"));
         assert!(!card.contains("Друга кімната"));
-        // Deduplicates identical note across text & photo review, and contact/link sits at the very bottom.
         assert!(card.contains("🤖 Gemini каже:\n1) Лише для дівчини\n2) Видно цвіль у ванній"));
-        assert!(card.contains("🔗 https://www.olx.ua/d/uk/obyavlenie/x.html\n🗺️ https://maps.google.com/?q=49.830000,24.004000"));
-        assert!(card.find("🤖 Gemini каже:").unwrap() < card.find("🔗 https://www.olx.ua").unwrap());
         assert!(!card.contains("перевірено Gemini"));
+        let btns = l.buttons(&place(text), Some((49.830000, 24.004000)));
+        assert_eq!(btns[0], ("🧢 OLX".into(), "https://www.olx.ua/d/uk/obyavlenie/x.html".into()));
+        assert_eq!(btns[1], ("🗺️ Maps".into(), "https://maps.google.com/?q=49.830000,24.004000".into()));
     }
 }
