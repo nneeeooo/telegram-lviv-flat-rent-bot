@@ -29,7 +29,7 @@ pub struct Userbot {
 pub struct Source {
     pub name: String,
     peer: PeerRef,
-    is_channel: bool,
+    pub is_channel: bool,
 }
 
 impl Userbot {
@@ -198,6 +198,21 @@ impl Userbot {
             out.extend(albums.take(src, &m));
         }
         Ok(out)
+    }
+
+    /// Stream up to `max_messages` newest messages and stop immediately when `l.url` matches `target_url`.
+    pub async fn find_by_url(&self, src: &Source, target_url: &str, max_messages: usize) -> Result<Option<Listing>> {
+        let want = target_url.trim_end_matches('/');
+        let mut it = self.client.iter_messages(src.peer).limit(max_messages);
+        let mut albums = Albums::default();
+        while let Some(m) = it.next().await? {
+            if let Some(l) = albums.take(src, &m) {
+                if l.url.trim_end_matches('/') == want {
+                    return Ok(Some(l));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Fetch one specific message by id (plus its album photos, if any).

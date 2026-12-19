@@ -65,7 +65,7 @@ fn is_new_account(url: &str, text: &str) -> bool {
 }
 
 /// Names of fields that would appear as `❔ не вказано` on the card.
-pub fn missing_fields(p: &Parsed, place: &Place, phone: Option<&str>, url: &str) -> Vec<&'static str> {
+pub fn missing_fields(p: &Parsed, place: &Place, _phone: Option<&str>, _url: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
     if p.price.is_none() {
         out.push("price");
@@ -263,11 +263,11 @@ impl Listing {
         &self,
         p: &Parsed,
         place: &Place,
-        phone: Option<&str>,
+        _phone: Option<&str>,
         rates: Option<Rates>,
         photos: Option<&PhotoReview>,
         text_notes: &[String],
-        coords: Option<(f64, f64)>,
+        _coords: Option<(f64, f64)>,
         max_price_uah: Option<u32>,
     ) -> String {
         let (mut warnings, mut head, mut flat, mut review, mut contact, mut room_lines, mut gemini_notes) = (

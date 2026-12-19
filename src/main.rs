@@ -750,12 +750,10 @@ async fn run_reply_test(
             }
         }
     } else {
-        for src in sources {
-            if let Ok(posts) = user.newest(src, 200).await {
-                if let Some(l) = posts.into_iter().find(|l| l.url == target_url) {
-                    found = Some(l);
-                    break;
-                }
+        for src in sources.iter().filter(|s| !s.is_channel) {
+            if let Ok(Some(l)) = user.find_by_url(src, target_url, 2000).await {
+                found = Some(l);
+                break;
             }
         }
     }
