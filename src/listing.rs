@@ -263,7 +263,7 @@ impl Listing {
         &self,
         p: &Parsed,
         place: &Place,
-        _phone: Option<&str>,
+        phone: Option<&str>,
         rates: Option<Rates>,
         photos: Option<&PhotoReview>,
         text_notes: &[String],
@@ -386,6 +386,10 @@ impl Listing {
             Seller::Unknown => missing.push("❔ не вказано: власник чи рієлтор"),
         }
 
+        if let Some(phone) = phone {
+            contact.push(format!("📞 {phone}"));
+        }
+
         contact.extend(missing.into_iter().map(String::from));
 
         let mut source: Vec<String> = Vec::new();
@@ -430,7 +434,7 @@ mod tests {
             card,
             "💰 550 $ ≈ 24 750 грн\n📍 вул. Євгена Коновальця · Франківський р-н\n\n\
              🏠 2 кімн. · 47 м²\n🪜 поверх 6 з 9\n🔥 індивідуальне опалення\n\n\
-             👤 власник"
+             👤 власник\n📞 +380971312911"
         );
         let btns = l.buttons(&place(text), None);
         assert_eq!(btns.len(), 2);
