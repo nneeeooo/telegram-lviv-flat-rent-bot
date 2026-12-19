@@ -52,26 +52,36 @@ fn evaluate(l: &Listing, cfg: &config::Config, rates: Option<Rates>, st: &mut st
     Ok(l.card(&p, &place, rates))
 }
 
-/// Single editable progress message per chat while a confirmed matching flat is being photo-checked.
+/// Single editable checklist message per chat while a confirmed matching flat is processed;
+/// completed steps flip `⏳` -> `✅`, and the message is deleted right before sending the final card.
 struct Progress<'a> {
     bot: &'a tg::Bot,
     msgs: Vec<(i64, i64)>,
+    done: Vec<String>,
 }
 
 impl<'a> Progress<'a> {
-    async fn start(bot: &'a tg::Bot, chats: &[i64], text: &str) -> Self {
+    async fn start(bot: &'a tg::Bot, chats: &[i64], done_line: &str, active_line: &str) -> Self {
+        let done = vec![done_line.to_string()];
+        let text = format!("✅ {done_line}\n⏳ {active_line}");
         let mut msgs = Vec::new();
         for &chat in chats {
-            if let Ok(id) = bot.send_id(chat, text).await {
+            if let Ok(id) = bot.send_id(chat, &text).await {
                 msgs.push((chat, id));
             }
         }
-        Self { bot, msgs }
+        Self { bot, msgs, done }
     }
 
-    async fn update(&self, text: &str) {
+    async fn step(&mut self, completed_line: &str, next_active: Option<&str>) {
+        self.done.push(completed_line.to_string());
+        let mut lines: Vec<String> = self.done.iter().map(|l| format!("✅ {l}")).collect();
+        if let Some(active) = next_active {
+            lines.push(format!("⏳ {active}"));
+        }
+        let text = lines.join("\n");
         for &(chat, id) in &self.msgs {
-            self.bot.edit(chat, id, text).await.ok();
+            self.bot.edit(chat, id, &text).await.ok();
         }
     }
 
@@ -191,16 +201,24 @@ async fn evaluate_with_agy(
         return Err(Skip::Duplicate);
     }
 
-    // Location & filters confirmed: run photo inspection with live progress edit.
+    // Location & filters confirmed: run photo inspection with live checklist progress.
     let mut review = None;
     if let Some(client) = agy {
         if !l.photos.is_empty() {
-            let progress = Progress::start(bot, progress_chats, "⏳ Знайдено варіант — завантажую фото…").await;
+            let mut progress = Progress::start(bot, progress_chats, "Локація та фільтри ок", "Завантажую фото…").await;
             let bytes = download_photos(user, http, l).await;
             if !bytes.is_empty() {
-                progress.update(&format!("📸 Перевіряю {} фото через Gemini…", bytes.len())).await;
+                progress
+                    .step(
+                        &format!("Фото завантажено ({} шт.)", bytes.len()),
+                        Some("Перевіряю фото через Gemini…"),
+                    )
+                    .await;
                 match client.analyze_photos(&bytes, &l.text).await {
-                    Ok(r) => review = Some(r),
+                    Ok(r) => {
+                        progress.step("Перевірка фото завершена", None).await;
+                        review = Some(r);
+                    }
                     Err(e) => eprintln!("agy photos {}: {e:#}", l.id),
                 }
             }
@@ -730,7 +748,13 @@ async fn run_agy_test(
         let now = now_unix();
         let reused = agy::active_session(st.agy_session_id.as_deref(), st.agy_session_started_unix, now)
             .map(str::to_string);
-        let progress = Progress::start(bot, &[chat], &format!("⏳ /test {idx}/{total} — перевіряю текст…")).await;
+        let mut progress = Progress::start(
+            bot,
+            &[chat],
+            &format!("/test {idx}/{total} — пост знайдено"),
+            "Перевіряю текст через Gemini…",
+        )
+        .await;
         let msg = match client.analyze(&l.text, &missing_before, reused.as_deref()).await {
             Ok((res, conv_id)) => {
                 if reused.is_none() {
@@ -744,17 +768,25 @@ async fn run_agy_test(
                     Ok(()) => {
                         let mut review = None;
                         if !l.photos.is_empty() {
-                            progress.update(&format!("📸 /test {idx}/{total} — завантажую фото…")).await;
+                            progress.step("Текст перевірено", Some("Завантажую фото…")).await;
                             let bytes = download_photos(user, http, &l).await;
                             if !bytes.is_empty() {
                                 progress
-                                    .update(&format!("📸 /test {idx}/{total} — перевіряю {} фото через Gemini…", bytes.len()))
+                                    .step(
+                                        &format!("Фото завантажено ({} шт.)", bytes.len()),
+                                        Some("Перевіряю фото через Gemini…"),
+                                    )
                                     .await;
                                 match client.analyze_photos(&bytes, &l.text).await {
-                                    Ok(r) => review = Some(r),
+                                    Ok(r) => {
+                                        progress.step("Перевірка фото завершена", None).await;
+                                        review = Some(r);
+                                    }
                                     Err(e) => eprintln!("/test photos {}: {e:#}", l.id),
                                 }
                             }
+                        } else {
+                            progress.step("Текст перевірено", None).await;
                         }
                         let missing_after = listing::missing_fields(&p, &place, phone.as_deref(), &l.url);
                         let card = l.card_full(&p, &place, phone.as_deref(), rates, review.as_ref());
