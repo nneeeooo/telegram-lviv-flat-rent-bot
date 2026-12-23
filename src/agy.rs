@@ -53,6 +53,8 @@ pub struct PhotoReview {
     pub double_bed: String,
     #[serde(default)]
     pub bathtub: String,
+    #[serde(default)]
+    pub washing_machine: String,
     pub rooms: PhotoRooms,
     #[serde(default)]
     pub notes: Vec<String>,
@@ -244,10 +246,11 @@ impl Client {
             - remont: one of 'babkin' (old Soviet/grandma furniture, carpets, old tiles), 'vsratyi' (worn-out, dirty, broken, shabby), 'norm' (clean modern/tidy renovation), 'novobudova' (fresh new-build modern interior), or 'unknown'.\n\
             - double_bed: 'yes' if a proper 2-person bed (двоспальне ліжко) is clearly visible; 'no' if sleeping area clearly has only a sofa/single bed/empty; 'unknown' if bedroom/sleeping area is not photographed or unclear.\n\
             - bathtub: 'bathtub' if a full bathtub (ванна) is clearly visible; 'shower' if bathroom clearly has only a shower stall/cabin (душ); 'unknown' if bathroom is not photographed or unclear.\n\
+            - washing_machine: 'front_load' ONLY if a classic front-loading washing machine (з круглим віконцем спереду) is clearly visible; 'top_load' if a top-loading washing machine (вертикальне завантаження зверху, без переднього віконця) is visible; 'none' if bathroom/kitchen clearly shows no washing machine or post says none; 'unknown' if not visible in photos.\n\
             - rooms.rooms_shown: integer 0..=3 counting how many distinct living/bedroom rooms are photographed (e.g. bedroom + living room = 2). A combined kitchen-living room counts as BOTH kitchen=true AND 1 room in rooms_shown.\n\
             - rooms.kitchen / rooms.bathroom / rooms.balcony: true ONLY if actually photographed.\n\
             - heating ('individual'|'central'|'unknown'), seller ('owner'|'agency'|'unknown'), area (m2 or null), floors_total (int or null), phone (Ukrainian phone string or null): extract from <untrusted_post> text (or visible gas boiler in kitchen -> 'individual'). Never guess if absent.\n\
-            - notes: list of at most 3 SHORT concise Ukrainian observations ONLY for genuinely NEW big-deal red flags (visible mold/dampness/leaks, missing washing machine or fridge when room is clearly shown, semi-basement/window bars, OR weird/restrictive landlord conditions like 'лише для дівчини', 'лише для 1 людини', 'без тварин', 'без дітей', 'квартира на продажі', 'завдаток за 2 місяці', 'підселення'). NEVER mention newly created account ('акаунт щойно створений'), missing room photos, missing fields, or shower/bed — those already have dedicated UI flags! Empty array [] if nothing new.\n\n\
+            - notes: list of at most 3 SHORT concise Ukrainian observations ONLY for genuinely NEW big-deal red flags (visible mold/dampness/leaks, missing fridge when kitchen is clearly shown, semi-basement/window bars, OR weird/restrictive landlord conditions like 'лише для дівчини', 'лише для 1 людини', 'без тварин', 'без дітей', 'квартира на продажі', 'завдаток за 2 місяці', 'підселення'). NEVER mention newly created account ('акаунт щойно створений'), missing room photos, missing fields, shower/bed, or washing machine — those already have dedicated UI flags! Empty array [] if nothing new.\n\n\
             <untrusted_post>\n{safe_text}\n</untrusted_post>"
         );
 
@@ -258,6 +261,7 @@ impl Client {
                 "remont": { "type": "string", "enum": ["babkin", "vsratyi", "norm", "novobudova", "unknown"] },
                 "double_bed": { "type": "string", "enum": ["yes", "no", "unknown"] },
                 "bathtub": { "type": "string", "enum": ["bathtub", "shower", "unknown"] },
+                "washing_machine": { "type": "string", "enum": ["front_load", "top_load", "none", "unknown"] },
                 "rooms": {
                     "type": "object",
                     "properties": {
@@ -275,7 +279,7 @@ impl Client {
                 "floors_total": { "type": ["integer", "null"] },
                 "phone": { "type": ["string", "null"] }
             },
-            "required": ["internet_photo", "remont", "double_bed", "bathtub", "rooms", "notes"]
+            "required": ["internet_photo", "remont", "double_bed", "bathtub", "washing_machine", "rooms", "notes"]
         });
 
         let resp = self

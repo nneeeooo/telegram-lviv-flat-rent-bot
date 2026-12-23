@@ -167,6 +167,7 @@ fn listing(c: Card) -> Listing {
         facts: Some(facts),
         place: Some(place),
         coords,
+        published_unix: None,
         phone: c.phones.unwrap_or_default().first().map(|p| format!("+{}", p.trim_start_matches('+'))),
         // The same flat on several sites shares a group.
         key: Some(format!("lun:{}", c.group_id.map(|g| g.to_string().trim_matches('"').to_string()).unwrap_or_else(|| c.id.to_string()))),

@@ -27,6 +27,8 @@ pub struct Listing {
     pub place: Option<Place>,
     /// Exact GPS coordinates `(lat, lon)` when provided by LUN or Nominatim geocoding.
     pub coords: Option<(f64, f64)>,
+    /// Unix timestamp (seconds) when the listing was posted (Telegram message date), or None if unknown.
+    pub published_unix: Option<i64>,
     pub phone: Option<String>,
     /// Dedupe key; default is the post text.
     pub key: Option<String>,
@@ -120,7 +122,26 @@ pub fn maps_url(place: &Place, coords: Option<(f64, f64)>) -> Option<String> {
     }
 }
 
-/// Deterministic 1.0–10.0 flat rating from parsed facts, photo review, warnings, and Gemini notes.
+/// Format unix seconds as `DD.MM HH:MM` in Kyiv time (UTC+2).
+pub fn format_kyiv_time(unix: i64) -> String {
+    const KYIV_OFFSET: i64 = 2 * 3600;
+    let local = unix + KYIV_OFFSET;
+    let days = local.div_euclid(86400);
+    let secs = local.rem_euclid(86400);
+    let hour = secs / 3600;
+    let min = (secs % 3600) / 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{day:02}.{month:02} {hour:02}:{min:02}")
+}
+
+/// Deterministic integer `1..=5` flat rating from parsed facts, photo review, warnings, and Gemini notes.
 pub fn score_flat(
     p: &Parsed,
     rates: Option<Rates>,
@@ -128,7 +149,7 @@ pub fn score_flat(
     new_account: bool,
     photos: Option<&PhotoReview>,
     notes_count: usize,
-) -> f32 {
+) -> u8 {
     let mut score: f32 = 5.0;
     if p.heating == Heating::Individual {
         score += 1.0;
@@ -164,6 +185,11 @@ pub fn score_flat(
             "shower" => -1.5,
             _ => 0.0,
         };
+        score += match r.washing_machine.as_str() {
+            "front_load" => 0.5,
+            "top_load" | "none" => -1.0,
+            _ => 0.0,
+        };
         let expected_rooms = p.rooms.unwrap_or(1).clamp(1, 3);
         let missing_rooms = (expected_rooms.saturating_sub(r.rooms.rooms_shown) as usize)
             + usize::from(!r.rooms.kitchen)
@@ -175,9 +201,9 @@ pub fn score_flat(
         score -= 2.0;
     }
     if photos.is_some_and(|r| r.internet_photo) {
-        score = (score - 3.0).min(3.0);
+        score = (score - 3.0).min(2.5);
     }
-    (score.clamp(1.0, 10.0) * 10.0).round() / 10.0
+    (score / 2.0).round().clamp(1.0, 5.0) as u8
 }
 
 fn is_redundant_note(norm: &str) -> bool {
@@ -278,7 +304,7 @@ impl Listing {
     }
 
     pub fn card(&self, p: &Parsed, place: &Place, rates: Option<Rates>) -> String {
-        self.card_full(p, place, self.phone.as_deref(), rates, None, &[], self.coords, None)
+        self.card_full(p, place, self.phone.as_deref(), rates, None, &[], self.coords, None, self.published_unix)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -292,6 +318,7 @@ impl Listing {
         text_notes: &[String],
         _coords: Option<(f64, f64)>,
         max_price_uah: Option<u32>,
+        posted_unix: Option<i64>,
     ) -> String {
         let (mut warnings, mut head, mut flat, mut review, mut contact, mut room_lines, mut gemini_notes) = (
             Vec::new(),
@@ -362,11 +389,11 @@ impl Listing {
 
         if let Some(r) = photos {
             match r.remont.as_str() {
-                "babkin" => review.push("🛠 Бабкин ремонт".to_string()),
-                "vsratyi" => review.push("🛠 Всратий ремонт".to_string()),
-                "norm" => review.push("🛠 Норм ремонт".to_string()),
-                "novobudova" => review.push("🛠 Новобудова".to_string()),
-                _ => {}
+                "novobudova" => review.push("✅ Новобудова".to_string()),
+                "norm" => review.push("✅ Норм ремонт".to_string()),
+                "babkin" => review.push("🚩 Бабкин ремонт".to_string()),
+                "vsratyi" => review.push("🚩 Всратий ремонт".to_string()),
+                _ => review.push("❔ Ремонт невідомо".to_string()),
             }
             match r.double_bed.as_str() {
                 "yes" => review.push("✅ Двоспальне ліжко".to_string()),
@@ -377,6 +404,12 @@ impl Listing {
                 "bathtub" => review.push("✅ Ванна".to_string()),
                 "shower" => review.push("🚩 Душ (немає ванни)".to_string()),
                 _ => review.push("❔ Ванна чи душ невідомо".to_string()),
+            }
+            match r.washing_machine.as_str() {
+                "front_load" => review.push("✅ Пральна машина".to_string()),
+                "top_load" => review.push("🚩 Пралка вертикальна (завантаження зверху)".to_string()),
+                "none" => review.push("🚩 Немає пральної машини".to_string()),
+                _ => review.push("❔ Пральна машина невідомо".to_string()),
             }
 
             let mark = |ok: bool, name: &str| format!("{} {name}", if ok { "✅" } else { "❔" });
@@ -414,13 +447,17 @@ impl Listing {
             contact.push(format!("📞 {phone}"));
         }
 
+        if let Some(ts) = posted_unix {
+            contact.push(format!("🕒 {}", format_kyiv_time(ts)));
+        }
+
         contact.extend(missing.into_iter().map(String::from));
 
         let mut source: Vec<String> = Vec::new();
         let rating = max_price_uah.map(|cap| {
             let s = score_flat(p, rates, cap, new_acc, photos, merged_notes.len());
-            let dot = if s >= 7.5 { "🟢" } else if s >= 5.0 { "🟡" } else { "🔴" };
-            format!("{dot} {s:.1}/10")
+            let dot = if s >= 4 { "🟢" } else if s == 3 { "🟡" } else { "🔴" };
+            format!("{dot} {s}/5")
         });
         match (self.source.is_empty(), rating) {
             (false, Some(r)) => source.push(format!("{} · {r}", self.source)),
@@ -517,6 +554,7 @@ mod tests {
             remont: "babkin".into(),
             double_bed: "yes".into(),
             bathtub: "shower".into(),
+            washing_machine: "top_load".into(),
             rooms: PhotoRooms {
                 rooms_shown: 1,
                 bathroom: true,
@@ -544,14 +582,17 @@ mod tests {
             &text_notes,
             Some((49.830000, 24.004000)),
             Some(25000),
+            Some(1_798_036_800), // 2026-12-23 14:40 UTC -> 23.12 16:40 Kyiv
         );
-        assert!(card.starts_with("🧢 OLX · 🔴 "));
+        assert!(card.starts_with("🧢 OLX · 🔴 1/5"));
         assert!(card.contains("\n\n🚨 КАРТИНКА З ІНТЕРНЕТУ\n⚠️ підозрілий акаунт"));
-        assert!(card.contains("🛠 Бабкин ремонт\n✅ Двоспальне ліжко\n🚩 Душ (немає ванни)"));
+        assert!(card.contains(
+            "🚩 Бабкин ремонт\n✅ Двоспальне ліжко\n🚩 Душ (немає ванни)\n🚩 Пралка вертикальна (завантаження зверху)"
+        ));
         assert!(card.contains("📸 Фото кімнат:\n✅ Кімната\n✅ Кухня\n✅ Ванна\n❔ Балкон"));
         assert!(!card.contains("Кімната 2"));
-        // Redundant new-account & missing-photo notes are filtered; only real note survives.
         assert!(card.contains("🤖 Gemini каже:\n1) Видно цвіль у ванній"));
+        assert!(card.contains("🕒 23.12 16:40"));
         assert!(!card.contains("Немає фото санвузла"));
         assert!(!card.contains("перевірено Gemini"));
         let btns = l.buttons(&place(text), Some((49.830000, 24.004000)));

@@ -304,6 +304,7 @@ impl Source {
             text: m.text().to_string(),
             photos,
             send_album: true,
+            published_unix: Some(m.date().as_second()),
             phone,
             source,
             place,

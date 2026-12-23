@@ -252,6 +252,7 @@ async fn evaluate_with_agy(
         &text_notes,
         coords,
         Some(cfg.filter.max_price_uah),
+        l.published_unix.or_else(|| Some(now_unix())),
     );
     Ok((card, l.buttons(&place, coords)))
 }
