@@ -5,6 +5,8 @@ import Link from "next/link";
 import {
   AlertTriangle,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   EyeOff,
@@ -60,6 +62,10 @@ interface FlatDetailSheetProps {
     patch: { status?: FlatStatus; userNote?: string }
   ) => Promise<void> | void;
   onRecheck: (id: string) => Promise<void> | void;
+  onPrevFlat?: () => void;
+  onNextFlat?: () => void;
+  currentIndex?: number;
+  totalCount?: number;
   isUpdating?: boolean;
   isRechecking?: boolean;
 }
@@ -73,6 +79,10 @@ export function FlatDetailSheet({
   currency = "UAH",
   onUpdateFlat,
   onRecheck,
+  onPrevFlat,
+  onNextFlat,
+  currentIndex,
+  totalCount,
   isUpdating = false,
   isRechecking = false,
 }: FlatDetailSheetProps) {
@@ -173,9 +183,52 @@ export function FlatDetailSheet({
                   · {formatMoney(pricePerSqm, "UAH")}/м²
                 </span>
               )}
+              {flat.previousPriceUah != null && flat.previousPriceUah !== flat.priceUah && (
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "h-5 px-1.5 text-[11px] font-semibold",
+                    flat.priceUah < flat.previousPriceUah
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
+                      : "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
+                  )}
+                >
+                  {flat.priceUah < flat.previousPriceUah ? "↓ -" : "↑ +"}
+                  {formatMoney(Math.abs(flat.priceUah - flat.previousPriceUah), "UAH")}
+                </Badge>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5">
+              {(onPrevFlat || onNextFlat) && (
+                <div className="mr-1 inline-flex items-center gap-0.5 rounded-md border px-1 py-0.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={!onPrevFlat}
+                    onClick={onPrevFlat}
+                    title="Попередня квартира"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </Button>
+                  {typeof currentIndex === "number" && typeof totalCount === "number" && (
+                    <span className="px-1 text-[11px] text-muted-foreground">
+                      {currentIndex + 1}/{totalCount}
+                    </span>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={!onNextFlat}
+                    onClick={onNextFlat}
+                    title="Наступна квартира"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              )}
               <Badge className={cn("text-xs", scoreMeta.badgeClass)}>
                 {scoreMeta.label}
               </Badge>

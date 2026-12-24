@@ -112,3 +112,21 @@ export const streetOverrides = pgTable("street_overrides", {
   isCustom: boolean("is_custom").notNull().default(false),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const listingPriceHistory = pgTable(
+  "listing_price_history",
+  {
+    id: serial("id").primaryKey(),
+    listingId: text("listing_id")
+      .notNull()
+      .references(() => listings.id, { onDelete: "cascade" }),
+    priceUah: integer("price_uah").notNull(),
+    priceUsd: integer("price_usd").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("listing_price_history_listing_id_idx").on(table.listingId),
+  ]
+);

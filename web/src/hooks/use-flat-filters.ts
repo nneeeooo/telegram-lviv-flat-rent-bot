@@ -31,6 +31,7 @@ const parsers = {
   seller: parseAsString,
   onlyDoubleBed: parseAsBoolean,
   onlyBathtub: parseAsBoolean,
+  onlyInZone: parseAsBoolean,
   hideScam: parseAsBoolean,
   hideHidden: parseAsBoolean,
   status: parseAsString,
@@ -89,6 +90,9 @@ export function serializeFlatFilters(filters: FlatFilters): string {
   if (filters.onlyBathtub) {
     params.set("onlyBathtub", "true");
   }
+  if (filters.onlyInZone) {
+    params.set("onlyInZone", "true");
+  }
   if (filters.hideScam) {
     params.set("hideScam", "true");
   }
@@ -129,6 +133,7 @@ export function useFlatFilters() {
       seller: (query.seller as Seller | "any" | null) ?? "any",
       onlyDoubleBed: query.onlyDoubleBed ?? false,
       onlyBathtub: query.onlyBathtub ?? false,
+      onlyInZone: query.onlyInZone ?? false,
       hideScam: query.hideScam ?? false,
       hideHidden: query.hideHidden ?? true,
       status: (query.status as FlatStatus | "all" | null) ?? "all",
@@ -185,6 +190,9 @@ export function useFlatFilters() {
       if ("onlyBathtub" in patch) {
         next.onlyBathtub = patch.onlyBathtub ? true : null;
       }
+      if ("onlyInZone" in patch) {
+        next.onlyInZone = patch.onlyInZone ? true : null;
+      }
       if ("hideScam" in patch) {
         next.hideScam = patch.hideScam ? true : null;
       }
@@ -222,6 +230,7 @@ export function useFlatFilters() {
       seller: null,
       onlyDoubleBed: null,
       onlyBathtub: null,
+      onlyInZone: null,
       hideScam: null,
       hideHidden: null,
       status: null,
@@ -243,6 +252,7 @@ export function useFlatFilters() {
     if (filters.seller && filters.seller !== "any") count++;
     if (filters.onlyDoubleBed) count++;
     if (filters.onlyBathtub) count++;
+    if (filters.onlyInZone) count++;
     if (filters.hideScam) count++;
     if (filters.hideHidden === false) count++;
     if (filters.status && filters.status !== "all") count++;

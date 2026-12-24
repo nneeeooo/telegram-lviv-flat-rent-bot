@@ -83,6 +83,7 @@ export function parseFlatFiltersFromSearchParams(
     seller: (sp.get("seller") as Seller | "any" | null) ?? defaults.seller,
     onlyDoubleBed: parseBool(sp, "onlyDoubleBed") ?? defaults.onlyDoubleBed,
     onlyBathtub: parseBool(sp, "onlyBathtub") ?? defaults.onlyBathtub,
+    onlyInZone: parseBool(sp, "onlyInZone") ?? defaults.onlyInZone,
     hideScam: parseBool(sp, "hideScam") ?? defaults.hideScam,
     hideHidden: parseBool(sp, "hideHidden") ?? defaults.hideHidden,
     status:

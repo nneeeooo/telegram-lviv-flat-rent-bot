@@ -20,6 +20,7 @@ import {
   HEATING_LABELS,
   REMONT_LABELS,
   formatFlatPrices,
+  formatMoney,
   formatPublishedDate,
   getCardThumbUrl,
   getScoreMeta,
@@ -208,9 +209,23 @@ export const FlatCard = React.memo(function FlatCard({
       {/* Card body */}
       <div className="flex flex-col gap-2 p-3">
         <div className="flex items-baseline justify-between gap-2">
-          <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-baseline gap-2">
             <span className="text-lg font-bold tracking-tight">{primary}</span>
             <span className="text-xs text-muted-foreground">{secondary}</span>
+            {flat.previousPriceUah != null && flat.previousPriceUah !== flat.priceUah && (
+              <Badge
+                variant="outline"
+                className={cn(
+                  "h-4 px-1.5 text-[10px] font-semibold",
+                  flat.priceUah < flat.previousPriceUah
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
+                    : "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
+                )}
+              >
+                {flat.priceUah < flat.previousPriceUah ? "↓ -" : "↑ +"}
+                {formatMoney(Math.abs(flat.priceUah - flat.previousPriceUah), "UAH")}
+              </Badge>
+            )}
           </div>
           <span className="shrink-0 text-[11px] text-muted-foreground">
             {formatPublishedDate(flat.publishedAt)}

@@ -18,6 +18,7 @@ export interface FlatListing {
   priceCurrency: "UAH" | "USD" | "EUR";
   priceUah: number;
   priceUsd: number;
+  previousPriceUah?: number | null;
   street: string | null;
   house: string | null;
   district: string;
@@ -69,6 +70,7 @@ export interface FlatFilters {
   seller?: Seller | "any";
   onlyDoubleBed?: boolean;
   onlyBathtub?: boolean;
+  onlyInZone?: boolean;
   hideScam?: boolean;
   hideHidden?: boolean;
   status?: FlatStatus | "all";

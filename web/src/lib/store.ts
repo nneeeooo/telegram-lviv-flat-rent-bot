@@ -2,6 +2,7 @@ import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db";
 import {
   listingPhotos,
+  listingPriceHistory,
   listings,
   recheckQueue,
   streetOverrides,
@@ -42,6 +43,7 @@ const globalForStore = globalThis as unknown as {
   __flatMemoryStore?: MemoryStore;
   __flatDbCache?: { items: FlatListing[]; expiresAt: number };
   __streetOverridesReady?: boolean;
+  __priceHistoryReady?: boolean;
 };
 
 export function invalidateDbCache() {
@@ -66,21 +68,42 @@ function getMemoryStore(): MemoryStore {
   return globalForStore.__flatMemoryStore;
 }
 
+async function ensurePriceHistoryTable(db: Database) {
+  if (globalForStore.__priceHistoryReady) return;
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS listing_price_history (
+      id SERIAL PRIMARY KEY,
+      listing_id TEXT NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+      price_uah INTEGER NOT NULL,
+      price_usd INTEGER NOT NULL,
+      recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  globalForStore.__priceHistoryReady = true;
+}
+
 async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
   const cached = globalForStore.__flatDbCache;
   if (cached && cached.expiresAt > Date.now()) {
     return cached.items;
   }
 
-  const [rows, stateRows, photoRows, recheckRows] = await Promise.all([
-    db.select().from(listings),
-    db.select().from(userFlatStates),
-    db.select().from(listingPhotos).orderBy(asc(listingPhotos.sortOrder)),
-    db
-      .select()
-      .from(recheckQueue)
-      .where(inArray(recheckQueue.status, ["pending", "processing"])),
-  ]);
+  await ensurePriceHistoryTable(db);
+
+  const [rows, stateRows, photoRows, recheckRows, priceHistoryRows] =
+    await Promise.all([
+      db.select().from(listings),
+      db.select().from(userFlatStates),
+      db.select().from(listingPhotos).orderBy(asc(listingPhotos.sortOrder)),
+      db
+        .select()
+        .from(recheckQueue)
+        .where(inArray(recheckQueue.status, ["pending", "processing"])),
+      db
+        .select()
+        .from(listingPriceHistory)
+        .orderBy(desc(listingPriceHistory.recordedAt)),
+    ]);
 
   const stateById = new Map(stateRows.map((s) => [s.listingId, s]));
   const photosById = new Map<string, string[]>();
@@ -90,6 +113,12 @@ async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
     else photosById.set(p.listingId, [p.url]);
   }
   const recheckIds = new Set(recheckRows.map((r) => r.listingId));
+  const prevPriceById = new Map<string, number>();
+  for (const h of priceHistoryRows) {
+    if (!prevPriceById.has(h.listingId)) {
+      prevPriceById.set(h.listingId, h.priceUah);
+    }
+  }
 
   const result = rows.map((row) => {
     const st = stateById.get(row.id);
@@ -104,6 +133,11 @@ async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
       priceCurrency: row.priceCurrency as "UAH" | "USD" | "EUR",
       priceUah: row.priceUah,
       priceUsd: row.priceUsd,
+      previousPriceUah:
+        prevPriceById.get(row.id) !== undefined &&
+        prevPriceById.get(row.id) !== row.priceUah
+          ? prevPriceById.get(row.id)
+          : null,
       street: row.street,
       house: row.house,
       district: row.district,
@@ -221,6 +255,7 @@ function applyFiltersAndSort(items: FlatListing[], filters: FlatFilters): FlatLi
 
     if (filters.onlyDoubleBed && flat.doubleBed !== "yes") return false;
     if (filters.onlyBathtub && flat.bathtub !== "bathtub") return false;
+    if (filters.onlyInZone && !flat.inZone) return false;
 
     if (filters.bounds) {
       const [west, south, east, north] = filters.bounds;
@@ -655,9 +690,14 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
         (item.source === input.source && item.externalId === input.externalId)
     );
     const existing = idx >= 0 ? store.listings[idx] : null;
+    const previousPriceUah =
+      existing && existing.priceUah !== input.priceUah
+        ? existing.priceUah
+        : existing?.previousPriceUah ?? null;
     const merged: FlatListing = {
       ...input,
       id: existing?.id ?? input.id,
+      previousPriceUah,
       createdAt: existing?.createdAt ?? createdAt.toISOString(),
       status: existing?.status ?? "new",
       userNote: existing?.userNote ?? "",
@@ -668,7 +708,24 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
     return merged;
   }
 
+  await ensurePriceHistoryTable(db);
+
   await db.transaction(async (tx) => {
+    const [existingRow] = await tx
+      .select({ priceUah: listings.priceUah, priceUsd: listings.priceUsd })
+      .from(listings)
+      .where(eq(listings.id, input.id))
+      .limit(1);
+
+    if (existingRow && existingRow.priceUah !== input.priceUah) {
+      await tx.insert(listingPriceHistory).values({
+        listingId: input.id,
+        priceUah: existingRow.priceUah,
+        priceUsd: existingRow.priceUsd,
+        recordedAt: new Date(),
+      });
+    }
+
     await tx
       .insert(listings)
       .values({

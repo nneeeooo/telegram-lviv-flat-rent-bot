@@ -142,8 +142,12 @@ function AnalysisContent() {
 
   const activeStats =
     scope === "overall" ? data?.overall : data?.selection;
-  const activeTrends =
-    (scope === "overall" ? data?.trends.overall : data?.trends.selection) ?? [];
+  const activeTrends = React.useMemo(
+    () =>
+      (scope === "overall" ? data?.trends.overall : data?.trends.selection) ??
+      [],
+    [scope, data]
+  );
 
   const priceDeltaPct = React.useMemo(() => {
     if (

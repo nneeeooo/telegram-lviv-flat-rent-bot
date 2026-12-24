@@ -1,12 +1,24 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
-import { BarChart3, Building2, Heart, Inbox, LogIn, LogOut, MapPin } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  BarChart3,
+  Building2,
+  Heart,
+  Inbox,
+  LogIn,
+  LogOut,
+  MapPin,
+  Moon,
+  RefreshCw,
+  Sun,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 
 const NAV_ITEMS = [
   { href: "/", label: "Explore", icon: Building2 },
@@ -27,6 +39,43 @@ interface AuthMeResponse {
 
 export function Navbar() {
   const pathname = usePathname();
+  const queryClient = useQueryClient();
+  const [dark, setDark] = React.useState(false);
+  const [syncBadge, setSyncBadge] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    const saved = localStorage.getItem("flats-theme");
+    const isDark =
+      saved === "dark" ||
+      (!saved && document.documentElement.classList.contains("dark"));
+    document.documentElement.classList.toggle("dark", isDark);
+    queueMicrotask(() => setDark(isDark));
+  }, []);
+
+  const toggleTheme = () => {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    localStorage.setItem("flats-theme", next ? "dark" : "light");
+    window.dispatchEvent(new CustomEvent("flats-theme-change", { detail: next }));
+  };
+
+  const syncMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/sync/trigger", { method: "POST" });
+      if (!res.ok) throw new Error("Sync failed");
+      return res.json() as Promise<{ ok: boolean; synced?: number }>;
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["flats"] });
+      queryClient.invalidateQueries({ queryKey: ["queue"] });
+      queryClient.invalidateQueries({ queryKey: ["queue-count"] });
+      queryClient.invalidateQueries({ queryKey: ["analysis"] });
+      queryClient.invalidateQueries({ queryKey: ["streets"] });
+      setSyncBadge(`${res.synced ?? 0} кв.`);
+      setTimeout(() => setSyncBadge(null), 3000);
+    },
+  });
 
   const { data: queueData } = useQuery<{ unreadCount?: number }>({
     queryKey: ["queue-count"],
@@ -80,7 +129,7 @@ export function Navbar() {
                   )}
                 >
                   <Icon className="h-4 w-4" />
-                  <span>{item.label}</span>
+                  <span className="hidden md:inline">{item.label}</span>
                   {item.showUnread && unreadCount > 0 && (
                     <Badge
                       variant={active ? "secondary" : "destructive"}
@@ -95,10 +144,38 @@ export function Navbar() {
           </nav>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => syncMutation.mutate()}
+            disabled={syncMutation.isPending}
+            title="Синхронізувати з LUN"
+            className="h-8 gap-1.5 text-xs"
+          >
+            <RefreshCw
+              className={cn("h-3.5 w-3.5", syncMutation.isPending && "animate-spin")}
+            />
+            <span className="hidden sm:inline">
+              {syncBadge ?? (syncMutation.isPending ? "Оновлення..." : "Оновити")}
+            </span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={toggleTheme}
+            title={dark ? "Світла тема" : "Темна тема"}
+            aria-label="Перемкнути тему"
+          >
+            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </Button>
+
           {authData?.authenticated && authData.user ? (
-            <div className="flex items-center gap-2">
-              <span className="hidden text-xs text-muted-foreground sm:inline">
+            <div className="flex items-center gap-1.5">
+              <span className="hidden text-xs text-muted-foreground lg:inline">
                 {authData.user.name}
               </span>
               <a

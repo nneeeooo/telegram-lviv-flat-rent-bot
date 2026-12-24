@@ -2,7 +2,7 @@
 
 import "maplibre-gl/dist/maplibre-gl.css";
 import { setWorkerUrl, type FilterSpecification } from "maplibre-gl";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Map, {
   Layer,
   Marker,
@@ -40,8 +40,10 @@ export interface LvivMapProps {
   initialZoom?: number;
 }
 
-const MAP_STYLE =
+const MAP_STYLE_LIGHT =
   "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
+const MAP_STYLE_DARK =
+  "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
 const DEFAULT_CENTER: [number, number] = [24.006, 49.83];
 const DEFAULT_ZOOM = 13.5;
 
@@ -83,6 +85,20 @@ export const LvivMap = memo(function LvivMap({
     23.92, 49.78, 24.1, 49.88,
   ]);
   const [hasMoved, setHasMoved] = useState(false);
+  const [isDark, setIsDark] = useState(false);
+
+  useEffect(() => {
+    const sync = () =>
+      setIsDark(document.documentElement.classList.contains("dark"));
+    queueMicrotask(sync);
+    const onTheme = (e: Event) => {
+      const custom = e as CustomEvent<boolean>;
+      if (typeof custom.detail === "boolean") setIsDark(custom.detail);
+      else sync();
+    };
+    window.addEventListener("flats-theme-change", onTheme);
+    return () => window.removeEventListener("flats-theme-change", onTheme);
+  }, []);
   const [hoveredStreet, setHoveredStreet] = useState<{
     name: string;
     shortName: string;
@@ -261,7 +277,7 @@ export const LvivMap = memo(function LvivMap({
           latitude: initialCenter[1],
           zoom: initialZoom,
         }}
-        mapStyle={MAP_STYLE}
+        mapStyle={isDark ? MAP_STYLE_DARK : MAP_STYLE_LIGHT}
         interactiveLayerIds={[
           "lviv-streets-excluded",
           "lviv-streets-listed",

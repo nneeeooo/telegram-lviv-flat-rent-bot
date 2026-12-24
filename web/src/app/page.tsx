@@ -63,10 +63,12 @@ function ExploreContent() {
     ? listings.length
     : (data?.total ?? listings.length);
 
-  const selectedFlat = React.useMemo(
-    () => listings.find((f) => f.id === selectedId) ?? null,
+  const selectedIndex = React.useMemo(
+    () => (selectedId ? listings.findIndex((f) => f.id === selectedId) : -1),
     [listings, selectedId]
   );
+
+  const selectedFlat = selectedIndex >= 0 ? listings[selectedIndex] : null;
 
   const updateMutation = useMutation({
     mutationFn: async ({
@@ -260,6 +262,7 @@ function ExploreContent() {
           resetFilters={resetFilters}
           activeFilterCount={activeFilterCount}
           totalCount={totalCount}
+          streets={streetsData?.streets}
         />
       </div>
 
@@ -300,6 +303,18 @@ function ExploreContent() {
         currency={currency}
         onUpdateFlat={handleUpdateFlat}
         onRecheck={handleRecheck}
+        onPrevFlat={
+          selectedIndex > 0
+            ? () => setSelectedId(listings[selectedIndex - 1].id)
+            : undefined
+        }
+        onNextFlat={
+          selectedIndex >= 0 && selectedIndex < listings.length - 1
+            ? () => setSelectedId(listings[selectedIndex + 1].id)
+            : undefined
+        }
+        currentIndex={selectedIndex >= 0 ? selectedIndex : undefined}
+        totalCount={listings.length}
         isUpdating={updateMutation.isPending}
         isRechecking={recheckMutation.isPending}
       />

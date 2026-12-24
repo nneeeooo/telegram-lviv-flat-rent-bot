@@ -53,6 +53,7 @@ import type {
   FlatStatus,
   Heating,
   Remont,
+  StreetStat,
 } from "@/types/flat";
 
 export interface FilterBarProps {
@@ -61,6 +62,7 @@ export interface FilterBarProps {
   resetFilters: () => void;
   activeFilterCount: number;
   totalCount?: number;
+  streets?: StreetStat[];
 }
 
 const ROOM_OPTIONS: { label: string; value: number }[] = [
@@ -137,18 +139,31 @@ export function FilterBar({
   resetFilters,
   activeFilterCount,
   totalCount,
+  streets: liveStreets,
 }: FilterBarProps) {
   const [streetsOpen, setStreetsOpen] = useState(false);
   const [priceOpen, setPriceOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
 
+  const sourceStreets = useMemo(
+    () =>
+      liveStreets && liveStreets.length > 0
+        ? liveStreets
+        : ALL_STREETS.map((s) => ({
+            name: s.name,
+            shortName: s.shortName,
+            tier: s.tier,
+          })),
+    [liveStreets]
+  );
+
   const listedStreets = useMemo(
-    () => ALL_STREETS.filter((s) => s.tier === "listed"),
-    []
+    () => sourceStreets.filter((s) => s.tier === "listed"),
+    [sourceStreets]
   );
   const adjacentStreets = useMemo(
-    () => ALL_STREETS.filter((s) => s.tier === "adjacent"),
-    []
+    () => sourceStreets.filter((s) => s.tier === "adjacent"),
+    [sourceStreets]
   );
 
   const selectedStreets = useMemo(
@@ -277,6 +292,14 @@ export function FilterBar({
         key: "bath",
         label: "Лише ванна",
         onRemove: () => setFilters({ onlyBathtub: false }),
+      });
+    }
+
+    if (filters.onlyInZone) {
+      chips.push({
+        key: "inZone",
+        label: "Лише у зоні",
+        onRemove: () => setFilters({ onlyInZone: false }),
       });
     }
 
@@ -609,6 +632,16 @@ export function FilterBar({
           className={cn("h-8 text-xs", filters.hideScam && ACTIVE_PILL)}
         >
           Без шахраїв
+        </Button>
+
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => setFilters({ onlyInZone: !filters.onlyInZone })}
+          className={cn("h-8 text-xs", filters.onlyInZone && ACTIVE_PILL)}
+        >
+          У зоні
         </Button>
 
         {/* Top-level Sort */}

@@ -95,3 +95,12 @@ CREATE TABLE IF NOT EXISTS street_overrides (
   is_custom BOOLEAN NOT NULL DEFAULT FALSE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS listing_price_history (
+  id SERIAL PRIMARY KEY,
+  listing_id TEXT NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+  price_uah INTEGER NOT NULL,
+  price_usd INTEGER NOT NULL,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS listing_price_history_listing_id_idx ON listing_price_history(listing_id);
