@@ -1,0 +1,786 @@
+import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { getDb, type Database } from "@/db";
+import {
+  listingPhotos,
+  listings,
+  recheckQueue,
+  streetOverrides,
+  userFlatStates,
+} from "@/db/schema";
+import { MOCK_LISTINGS } from "@/lib/mock-data";
+import { ALL_STREETS, STREETS_DATA, shortStreetName } from "@/lib/streets";
+import type {
+  BathtubStatus,
+  BedStatus,
+  FlatFilters,
+  FlatListing,
+  FlatSource,
+  FlatStatus,
+  Heating,
+  Remont,
+  Seller,
+  StreetStat,
+  StreetTier,
+  WashingMachineStatus,
+} from "@/types/flat";
+
+interface StreetOverrideEntry {
+  shortName: string;
+  fullName: string;
+  tier: StreetTier;
+  isCustom: boolean;
+}
+
+interface MemoryStore {
+  listings: FlatListing[];
+  streetOverrides: Map<string, StreetOverrideEntry>;
+}
+
+const DB_CACHE_TTL_MS = 10_000;
+
+const globalForStore = globalThis as unknown as {
+  __flatMemoryStore?: MemoryStore;
+  __flatDbCache?: { items: FlatListing[]; expiresAt: number };
+  __streetOverridesReady?: boolean;
+};
+
+export function invalidateDbCache() {
+  globalForStore.__flatDbCache = undefined;
+}
+
+function getMemoryStore(): MemoryStore {
+  if (!globalForStore.__flatMemoryStore) {
+    globalForStore.__flatMemoryStore = {
+      listings: MOCK_LISTINGS.map((item) => ({
+        ...item,
+        geminiNotes: [...item.geminiNotes],
+        missingFields: [...item.missingFields],
+        photos: [...item.photos],
+      })),
+      streetOverrides: new Map(),
+    };
+  }
+  if (!globalForStore.__flatMemoryStore.streetOverrides) {
+    globalForStore.__flatMemoryStore.streetOverrides = new Map();
+  }
+  return globalForStore.__flatMemoryStore;
+}
+
+async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
+  const cached = globalForStore.__flatDbCache;
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.items;
+  }
+
+  const [rows, stateRows, photoRows, recheckRows] = await Promise.all([
+    db.select().from(listings),
+    db.select().from(userFlatStates),
+    db.select().from(listingPhotos).orderBy(asc(listingPhotos.sortOrder)),
+    db
+      .select()
+      .from(recheckQueue)
+      .where(inArray(recheckQueue.status, ["pending", "processing"])),
+  ]);
+
+  const stateById = new Map(stateRows.map((s) => [s.listingId, s]));
+  const photosById = new Map<string, string[]>();
+  for (const p of photoRows) {
+    const arr = photosById.get(p.listingId);
+    if (arr) arr.push(p.url);
+    else photosById.set(p.listingId, [p.url]);
+  }
+  const recheckIds = new Set(recheckRows.map((r) => r.listingId));
+
+  const result = rows.map((row) => {
+    const st = stateById.get(row.id);
+    return {
+      id: row.id,
+      externalId: row.externalId,
+      source: row.source as FlatSource,
+      sourceLabel: row.sourceLabel,
+      url: row.url,
+      title: row.title,
+      priceAmount: row.priceAmount,
+      priceCurrency: row.priceCurrency as "UAH" | "USD" | "EUR",
+      priceUah: row.priceUah,
+      priceUsd: row.priceUsd,
+      street: row.street,
+      house: row.house,
+      district: row.district,
+      inZone: row.inZone,
+      lat: row.lat,
+      lon: row.lon,
+      rooms: row.rooms,
+      studio: row.studio,
+      floor: row.floor,
+      floorsTotal: row.floorsTotal,
+      area: row.area,
+      heating: row.heating as Heating,
+      seller: row.seller as Seller,
+      phone: row.phone,
+      publishedAt: row.publishedAt.toISOString(),
+      createdAt: row.createdAt.toISOString(),
+      score: row.score,
+      internetPhoto: row.internetPhoto,
+      newAccount: row.newAccount,
+      remont: row.remont as Remont,
+      doubleBed: row.doubleBed as BedStatus,
+      bathtub: row.bathtub as BathtubStatus,
+      washingMachine: row.washingMachine as WashingMachineStatus,
+      roomsShown: row.roomsShown,
+      hasKitchen: row.hasKitchen,
+      hasBathroom: row.hasBathroom,
+      hasBalcony: row.hasBalcony,
+      geminiNotes: row.geminiNotes ?? [],
+      missingFields: row.missingFields ?? [],
+      rawText: row.rawText,
+      photos: photosById.get(row.id) ?? [],
+      status: (st?.status ?? "new") as FlatStatus,
+      userNote: st?.userNote ?? "",
+      recheckRequested: recheckIds.has(row.id),
+    };
+  });
+
+  globalForStore.__flatDbCache = {
+    items: result,
+    expiresAt: Date.now() + DB_CACHE_TTL_MS,
+  };
+  return result;
+}
+
+function matchesRooms(flat: FlatListing, rooms: number[]): boolean {
+  return rooms.some((r) => {
+    if (r === 0) return flat.studio || flat.rooms === 0;
+    if (r >= 3) return flat.rooms !== null && flat.rooms >= 3;
+    return flat.rooms === r;
+  });
+}
+
+function applyFiltersAndSort(items: FlatListing[], filters: FlatFilters): FlatListing[] {
+  const query = filters.q?.trim().toLowerCase() ?? "";
+  const streetSet =
+    filters.streets && filters.streets.length > 0
+      ? new Set(filters.streets.map((s) => shortStreetName(s).toLowerCase()))
+      : null;
+  const currency = filters.currency ?? "UAH";
+
+  const filtered = items.filter((flat) => {
+    if (filters.hideHidden && flat.status === "hidden") return false;
+    if (filters.hideScam && (flat.internetPhoto || flat.newAccount)) return false;
+
+    if (filters.status && filters.status !== "all" && flat.status !== filters.status) {
+      return false;
+    }
+
+    if (query) {
+      const hay = [
+        flat.title,
+        flat.street ?? "",
+        flat.house ?? "",
+        flat.rawText,
+        flat.userNote,
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+
+    if (streetSet) {
+      if (!flat.street) return false;
+      const flatShort = shortStreetName(flat.street).toLowerCase();
+      if (!streetSet.has(flatShort)) return false;
+    }
+
+    const price = currency === "USD" ? flat.priceUsd : flat.priceUah;
+    if (filters.minPrice !== undefined && price < filters.minPrice) return false;
+    if (filters.maxPrice !== undefined && price > filters.maxPrice) return false;
+
+    if (filters.rooms && filters.rooms.length > 0 && !matchesRooms(flat, filters.rooms)) {
+      return false;
+    }
+
+    if (filters.sources && filters.sources.length > 0 && !filters.sources.includes(flat.source)) {
+      return false;
+    }
+
+    if (filters.remonts && filters.remonts.length > 0 && !filters.remonts.includes(flat.remont)) {
+      return false;
+    }
+
+    if (filters.minScore !== undefined && flat.score < filters.minScore) {
+      return false;
+    }
+
+    if (filters.heating && filters.heating !== "any" && flat.heating !== filters.heating) {
+      return false;
+    }
+
+    if (filters.seller && filters.seller !== "any" && flat.seller !== filters.seller) {
+      return false;
+    }
+
+    if (filters.onlyDoubleBed && flat.doubleBed !== "yes") return false;
+    if (filters.onlyBathtub && flat.bathtub !== "bathtub") return false;
+
+    if (filters.bounds) {
+      const [west, south, east, north] = filters.bounds;
+      if (flat.lat === null || flat.lon === null) return false;
+      if (flat.lon < west || flat.lon > east || flat.lat < south || flat.lat > north) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+
+  const sort = filters.sort ?? "newest";
+  filtered.sort((a, b) => {
+    switch (sort) {
+      case "score":
+        if (b.score !== a.score) return b.score - a.score;
+        return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
+      case "price_asc":
+        return a.priceUah - b.priceUah;
+      case "price_desc":
+        return b.priceUah - a.priceUah;
+      case "newest":
+      default:
+        return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
+    }
+  });
+
+  return filtered;
+}
+
+export async function queryFlats(filters: FlatFilters = {}): Promise<FlatListing[]> {
+  const db = getDb();
+  const all = db ? await loadAllFromDb(db) : getMemoryStore().listings;
+  return applyFiltersAndSort(all, filters);
+}
+
+export async function getFlatById(id: string): Promise<FlatListing | null> {
+  const db = getDb();
+  if (!db) {
+    return getMemoryStore().listings.find((item) => item.id === id) ?? null;
+  }
+
+  const [row] = await db.select().from(listings).where(eq(listings.id, id)).limit(1);
+  if (!row) return null;
+
+  const [stRows, photoRows, recheckRows] = await Promise.all([
+    db.select().from(userFlatStates).where(eq(userFlatStates.listingId, id)).limit(1),
+    db
+      .select()
+      .from(listingPhotos)
+      .where(eq(listingPhotos.listingId, id))
+      .orderBy(asc(listingPhotos.sortOrder)),
+    db
+      .select()
+      .from(recheckQueue)
+      .where(eq(recheckQueue.listingId, id))
+      .orderBy(desc(recheckQueue.requestedAt))
+      .limit(1),
+  ]);
+
+  const st = stRows[0];
+  const latestRecheck = recheckRows[0];
+
+  return {
+    id: row.id,
+    externalId: row.externalId,
+    source: row.source as FlatSource,
+    sourceLabel: row.sourceLabel,
+    url: row.url,
+    title: row.title,
+    priceAmount: row.priceAmount,
+    priceCurrency: row.priceCurrency as "UAH" | "USD" | "EUR",
+    priceUah: row.priceUah,
+    priceUsd: row.priceUsd,
+    street: row.street,
+    house: row.house,
+    district: row.district,
+    inZone: row.inZone,
+    lat: row.lat,
+    lon: row.lon,
+    rooms: row.rooms,
+    studio: row.studio,
+    floor: row.floor,
+    floorsTotal: row.floorsTotal,
+    area: row.area,
+    heating: row.heating as Heating,
+    seller: row.seller as Seller,
+    phone: row.phone,
+    publishedAt: row.publishedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    score: row.score,
+    internetPhoto: row.internetPhoto,
+    newAccount: row.newAccount,
+    remont: row.remont as Remont,
+    doubleBed: row.doubleBed as BedStatus,
+    bathtub: row.bathtub as BathtubStatus,
+    washingMachine: row.washingMachine as WashingMachineStatus,
+    roomsShown: row.roomsShown,
+    hasKitchen: row.hasKitchen,
+    hasBathroom: row.hasBathroom,
+    hasBalcony: row.hasBalcony,
+    geminiNotes: row.geminiNotes ?? [],
+    missingFields: row.missingFields ?? [],
+    rawText: row.rawText,
+    photos: photoRows.map((p) => p.url),
+    status: (st?.status ?? "new") as FlatStatus,
+    userNote: st?.userNote ?? "",
+    recheckRequested:
+      latestRecheck?.status === "pending" || latestRecheck?.status === "processing",
+  };
+}
+
+export async function updateFlatState(
+  id: string,
+  patch: { status?: FlatStatus; userNote?: string }
+): Promise<FlatListing | null> {
+  const db = getDb();
+  if (!db) {
+    const store = getMemoryStore();
+    const target = store.listings.find((item) => item.id === id);
+    if (!target) return null;
+    if (patch.status !== undefined) target.status = patch.status;
+    if (patch.userNote !== undefined) target.userNote = patch.userNote;
+    return target;
+  }
+
+  const existing = await getFlatById(id);
+  if (!existing) return null;
+
+  const nextStatus = patch.status ?? existing.status;
+  const nextNote = patch.userNote ?? existing.userNote;
+
+  await db
+    .insert(userFlatStates)
+    .values({
+      listingId: id,
+      status: nextStatus,
+      userNote: nextNote,
+      updatedAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: userFlatStates.listingId,
+      set: {
+        status: nextStatus,
+        userNote: nextNote,
+        updatedAt: new Date(),
+      },
+    });
+
+  invalidateDbCache();
+  return getFlatById(id);
+}
+
+export async function requestRecheck(id: string): Promise<boolean> {
+  const db = getDb();
+  if (!db) {
+    const store = getMemoryStore();
+    const target = store.listings.find((item) => item.id === id);
+    if (!target) return false;
+    target.recheckRequested = true;
+    return true;
+  }
+
+  const [row] = await db
+    .select({ id: listings.id })
+    .from(listings)
+    .where(eq(listings.id, id))
+    .limit(1);
+  if (!row) return false;
+
+  await db.insert(recheckQueue).values({
+    listingId: id,
+    status: "pending",
+    requestedAt: new Date(),
+  });
+  invalidateDbCache();
+  return true;
+}
+
+export async function getQueue(): Promise<{ items: FlatListing[]; unreadCount: number }> {
+  const items = await queryFlats({ status: "new", sort: "newest" });
+  return {
+    items,
+    unreadCount: items.length,
+  };
+}
+
+export async function getQueueUnreadCount(): Promise<number> {
+  const items = await queryFlats({ status: "new" });
+  return items.length;
+}
+
+export async function markQueueSeen(ids?: string[]): Promise<number> {
+  const db = getDb();
+  if (!db) {
+    const store = getMemoryStore();
+    const idSet = ids && ids.length > 0 ? new Set(ids) : null;
+    let updated = 0;
+    for (const item of store.listings) {
+      if (item.status === "new" && (!idSet || idSet.has(item.id))) {
+        item.status = "viewed";
+        updated += 1;
+      }
+    }
+    return updated;
+  }
+
+  const currentNew = await queryFlats({ status: "new" });
+  const idSet = ids && ids.length > 0 ? new Set(ids) : null;
+  const targetIds = currentNew
+    .filter((item) => !idSet || idSet.has(item.id))
+    .map((item) => item.id);
+
+  if (targetIds.length === 0) return 0;
+
+  await db
+    .insert(userFlatStates)
+    .values(
+      targetIds.map((listingId) => ({
+        listingId,
+        status: "viewed",
+        userNote: "",
+        updatedAt: new Date(),
+      }))
+    )
+    .onConflictDoUpdate({
+      target: userFlatStates.listingId,
+      set: {
+        status: "viewed",
+        updatedAt: new Date(),
+      },
+    });
+
+  invalidateDbCache();
+  return targetIds.length;
+}
+
+function median(nums: number[]): number | null {
+  if (nums.length === 0) return null;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid];
+  return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+async function ensureStreetOverridesTable(db: Database) {
+  if (globalForStore.__streetOverridesReady) return;
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS street_overrides (
+      short_name TEXT PRIMARY KEY,
+      full_name TEXT NOT NULL,
+      tier TEXT NOT NULL,
+      is_custom BOOLEAN NOT NULL DEFAULT FALSE,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  globalForStore.__streetOverridesReady = true;
+}
+
+async function loadStreetOverrides(
+  db: Database | null
+): Promise<Map<string, StreetOverrideEntry>> {
+  if (!db) {
+    return getMemoryStore().streetOverrides;
+  }
+  await ensureStreetOverridesTable(db);
+  const rows = await db.select().from(streetOverrides);
+  const map = new Map<string, StreetOverrideEntry>();
+  for (const r of rows) {
+    const tier: StreetTier =
+      r.tier === "listed" || r.tier === "adjacent" || r.tier === "excluded"
+        ? r.tier
+        : "adjacent";
+    map.set(r.shortName.toLowerCase(), {
+      shortName: r.shortName,
+      fullName: r.fullName,
+      tier,
+      isCustom: r.isCustom,
+    });
+  }
+  return map;
+}
+
+export async function getStreetStats(): Promise<{
+  hull: [number, number][];
+  streets: StreetStat[];
+}> {
+  const db = getDb();
+  const [allFlats, overrides] = await Promise.all([
+    queryFlats({ hideHidden: true }),
+    loadStreetOverrides(db),
+  ]);
+  const byStreet = new Map<string, FlatListing[]>();
+
+  for (const flat of allFlats) {
+    if (!flat.street) continue;
+    const key = shortStreetName(flat.street).toLowerCase();
+    const group = byStreet.get(key);
+    if (group) group.push(flat);
+    else byStreet.set(key, [flat]);
+  }
+
+  const knownKeys = new Set<string>();
+  const streets: StreetStat[] = ALL_STREETS.map((entry) => {
+    const key = entry.shortName.toLowerCase();
+    knownKeys.add(key);
+    const ov = overrides.get(key);
+    const matches = byStreet.get(key) ?? [];
+    const prices = matches.map((m) => m.priceUah);
+    const avgScore =
+      matches.length > 0
+        ? Math.round(
+            (matches.reduce((sum, m) => sum + m.score, 0) / matches.length) *
+              10
+          ) / 10
+        : null;
+
+    return {
+      name: ov?.fullName ?? entry.name,
+      shortName: entry.shortName,
+      tier: ov?.tier ?? entry.tier,
+      isCustom: false,
+      count: matches.length,
+      medianPriceUah: median(prices),
+      avgScore,
+    };
+  });
+
+  for (const [key, ov] of overrides.entries()) {
+    if (knownKeys.has(key)) continue;
+    const matches = byStreet.get(key) ?? [];
+    const prices = matches.map((m) => m.priceUah);
+    const avgScore =
+      matches.length > 0
+        ? Math.round(
+            (matches.reduce((sum, m) => sum + m.score, 0) / matches.length) *
+              10
+          ) / 10
+        : null;
+    streets.push({
+      name: ov.fullName,
+      shortName: ov.shortName,
+      tier: ov.tier,
+      isCustom: true,
+      count: matches.length,
+      medianPriceUah: median(prices),
+      avgScore,
+    });
+  }
+
+  return {
+    hull: STREETS_DATA.hull,
+    streets,
+  };
+}
+
+export async function upsertStreetOverride(params: {
+  shortName: string;
+  fullName?: string;
+  tier: StreetTier;
+  isCustom?: boolean;
+}): Promise<{ hull: [number, number][]; streets: StreetStat[] }> {
+  const shortName = shortStreetName(params.shortName);
+  const fullName = (params.fullName?.trim() || params.shortName).trim();
+  const isCustom = params.isCustom ?? false;
+  const db = getDb();
+
+  if (!db) {
+    getMemoryStore().streetOverrides.set(shortName.toLowerCase(), {
+      shortName,
+      fullName,
+      tier: params.tier,
+      isCustom,
+    });
+    return getStreetStats();
+  }
+
+  await ensureStreetOverridesTable(db);
+  await db
+    .insert(streetOverrides)
+    .values({
+      shortName,
+      fullName,
+      tier: params.tier,
+      isCustom,
+      updatedAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: streetOverrides.shortName,
+      set: {
+        fullName,
+        tier: params.tier,
+        updatedAt: new Date(),
+      },
+    });
+
+  return getStreetStats();
+}
+
+export async function resetStreetOverrides(): Promise<{
+  hull: [number, number][];
+  streets: StreetStat[];
+}> {
+  const db = getDb();
+  if (!db) {
+    getMemoryStore().streetOverrides.clear();
+    return getStreetStats();
+  }
+  await ensureStreetOverridesTable(db);
+  await db.delete(streetOverrides);
+  return getStreetStats();
+}
+
+export type UpsertListingInput = Omit<
+  FlatListing,
+  "status" | "userNote" | "recheckRequested" | "createdAt"
+> & {
+  createdAt?: string;
+};
+
+export async function upsertListing(input: UpsertListingInput): Promise<FlatListing> {
+  const db = getDb();
+  const createdAt = input.createdAt ? new Date(input.createdAt) : new Date();
+  const publishedAt = new Date(input.publishedAt);
+
+  if (!db) {
+    const store = getMemoryStore();
+    const idx = store.listings.findIndex(
+      (item) =>
+        item.id === input.id ||
+        (item.source === input.source && item.externalId === input.externalId)
+    );
+    const existing = idx >= 0 ? store.listings[idx] : null;
+    const merged: FlatListing = {
+      ...input,
+      id: existing?.id ?? input.id,
+      createdAt: existing?.createdAt ?? createdAt.toISOString(),
+      status: existing?.status ?? "new",
+      userNote: existing?.userNote ?? "",
+      recheckRequested: existing?.recheckRequested ?? false,
+    };
+    if (idx >= 0) store.listings[idx] = merged;
+    else store.listings.unshift(merged);
+    return merged;
+  }
+
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(listings)
+      .values({
+        id: input.id,
+        externalId: input.externalId,
+        source: input.source,
+        sourceLabel: input.sourceLabel,
+        url: input.url,
+        title: input.title,
+        priceAmount: input.priceAmount,
+        priceCurrency: input.priceCurrency,
+        priceUah: input.priceUah,
+        priceUsd: input.priceUsd,
+        street: input.street,
+        house: input.house,
+        district: input.district,
+        inZone: input.inZone,
+        lat: input.lat,
+        lon: input.lon,
+        rooms: input.rooms,
+        studio: input.studio,
+        floor: input.floor,
+        floorsTotal: input.floorsTotal,
+        area: input.area,
+        heating: input.heating,
+        seller: input.seller,
+        phone: input.phone,
+        publishedAt,
+        createdAt,
+        score: input.score,
+        internetPhoto: input.internetPhoto,
+        newAccount: input.newAccount,
+        remont: input.remont,
+        doubleBed: input.doubleBed,
+        bathtub: input.bathtub,
+        washingMachine: input.washingMachine,
+        roomsShown: input.roomsShown,
+        hasKitchen: input.hasKitchen,
+        hasBathroom: input.hasBathroom,
+        hasBalcony: input.hasBalcony,
+        geminiNotes: input.geminiNotes,
+        missingFields: input.missingFields,
+        rawText: input.rawText,
+      })
+      .onConflictDoUpdate({
+        target: listings.id,
+        set: {
+          source: input.source,
+          sourceLabel: input.sourceLabel,
+          url: input.url,
+          title: input.title,
+          priceAmount: input.priceAmount,
+          priceCurrency: input.priceCurrency,
+          priceUah: input.priceUah,
+          priceUsd: input.priceUsd,
+          street: input.street,
+          house: input.house,
+          district: input.district,
+          inZone: input.inZone,
+          lat: input.lat,
+          lon: input.lon,
+          rooms: input.rooms,
+          studio: input.studio,
+          floor: input.floor,
+          floorsTotal: input.floorsTotal,
+          area: input.area,
+          heating: input.heating,
+          seller: input.seller,
+          phone: input.phone,
+          score: input.score,
+          internetPhoto: input.internetPhoto,
+          newAccount: input.newAccount,
+          remont: input.remont,
+          doubleBed: input.doubleBed,
+          bathtub: input.bathtub,
+          washingMachine: input.washingMachine,
+          roomsShown: input.roomsShown,
+          hasKitchen: input.hasKitchen,
+          hasBathroom: input.hasBathroom,
+          hasBalcony: input.hasBalcony,
+          geminiNotes: input.geminiNotes,
+          missingFields: input.missingFields,
+          rawText: input.rawText,
+        },
+      });
+
+    await tx.delete(listingPhotos).where(eq(listingPhotos.listingId, input.id));
+    if (input.photos.length > 0) {
+      await tx.insert(listingPhotos).values(
+        input.photos.map((url, idx) => ({
+          listingId: input.id,
+          url,
+          sortOrder: idx,
+        }))
+      );
+    }
+
+    await tx
+      .insert(userFlatStates)
+      .values({
+        listingId: input.id,
+        status: "new",
+        userNote: "",
+        updatedAt: new Date(),
+      })
+      .onConflictDoNothing();
+  });
+
+  invalidateDbCache();
+  const fresh = await getFlatById(input.id);
+  if (!fresh) {
+    throw new Error(`Failed to reload upserted listing ${input.id}`);
+  }
+  return fresh;
+}

@@ -1,0 +1,58 @@
+{
+  "name": "web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "postinstall": "bun -e \"const fs=require('fs');fs.mkdirSync('public',{recursive:true});for(const f of ['maplibre-gl-worker.mjs','maplibre-gl-shared.mjs'])fs.copyFileSync('node_modules/maplibre-gl/dist/'+f,'public/'+f);\""
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.10.0",
+    "@tanstack/react-query": "^5.108.9",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
+    "cn": "^0.5.2",
+    "drizzle-orm": "^0.45.4",
+    "embla-carousel-react": "^8.6.0",
+    "jose": "^6.3.1",
+    "lucide-react": "^1.96.0",
+    "maplibre-gl": "^6.23.1",
+    "next": "16.5.3",
+    "nuqs": "^2.10.3",
+    "postgres": "^4.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-map-gl": "^8.2.0",
+    "shadcn": "^4.24.1",
+    "supercluster": "^9.1.0",
+    "tailwind-merge": "^3.7.3",
+    "tw-animate-css": "^1.5.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/supercluster": "^7.1.3",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.3",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  },
+  "packageManager": "bun@1.4.2",
+  "ignoreScripts": [
+    "sharp",
+    "unrs-resolver"
+  ],
+  "trustedDependencies": [
+    "sharp",
+    "unrs-resolver"
+  ]
+}

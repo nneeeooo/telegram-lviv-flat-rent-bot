@@ -1,0 +1,495 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  ExternalLink,
+  EyeOff,
+  Heart,
+  ImageOff,
+  MapPin,
+  Maximize2,
+  Phone,
+  Save,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import type { FlatListing, FlatStatus } from "@/types/flat";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  Carousel,
+  CarouselContent,
+  CarouselItem,
+  CarouselNext,
+  CarouselPrevious,
+  type CarouselApi,
+} from "@/components/ui/carousel";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
+import { AiOverview } from "./ai-overview";
+import { SourceBadge } from "./source-badge";
+import {
+  HEATING_LABELS,
+  SELLER_LABELS,
+  STATUS_LABELS,
+  formatFlatPrices,
+  formatMoney,
+  formatPublishedDate,
+  getCardThumbUrl,
+  getGoogleMapsUrl,
+  getScoreMeta,
+} from "./flat-utils";
+
+interface FlatDetailSheetProps {
+  flat: FlatListing | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  currency?: "UAH" | "USD";
+  onUpdateFlat: (
+    id: string,
+    patch: { status?: FlatStatus; userNote?: string }
+  ) => Promise<void> | void;
+  onRecheck: (id: string) => Promise<void> | void;
+  isUpdating?: boolean;
+  isRechecking?: boolean;
+}
+
+const ALL_STATUSES: FlatStatus[] = ["new", "viewed", "saved", "contacted", "hidden"];
+
+export function FlatDetailSheet({
+  flat,
+  open,
+  onOpenChange,
+  currency = "UAH",
+  onUpdateFlat,
+  onRecheck,
+  isUpdating = false,
+  isRechecking = false,
+}: FlatDetailSheetProps) {
+  const [noteDraft, setNoteDraft] = React.useState<{ id: string; text: string } | null>(null);
+  const [carouselApi, setCarouselApi] = React.useState<CarouselApi>();
+  const [slideState, setSlideState] = React.useState<{ id: string; idx: number }>({
+    id: "",
+    idx: 0,
+  });
+  const [expandedId, setExpandedId] = React.useState<string | null>(null);
+  const [copiedId, setCopiedId] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!carouselApi || !flat) return;
+    const flatId = flat.id;
+    const onSelect = () =>
+      setSlideState({ id: flatId, idx: carouselApi.selectedScrollSnap() });
+    queueMicrotask(onSelect);
+    carouselApi.on("select", onSelect);
+    return () => {
+      carouselApi.off("select", onSelect);
+    };
+  }, [carouselApi, flat]);
+
+  React.useEffect(() => {
+    if (!open || !carouselApi || !flat || flat.photos.length <= 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "TEXTAREA" || tag === "INPUT") return;
+      if (e.key === "ArrowRight") {
+        carouselApi.scrollNext();
+      } else if (e.key === "ArrowLeft") {
+        carouselApi.scrollPrev();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, carouselApi, flat]);
+
+  if (!flat) {
+    return (
+      <Sheet open={open} onOpenChange={onOpenChange}>
+        <SheetContent side="right" className="w-full sm:max-w-2xl" />
+      </Sheet>
+    );
+  }
+
+  const note =
+    noteDraft && noteDraft.id === flat.id ? noteDraft.text : flat.userNote;
+  const slide = slideState.id === flat.id ? slideState.idx : 0;
+  const descExpanded = expandedId === flat.id;
+  const copiedPhone = copiedId === flat.id;
+
+  const { primary, secondary } = formatFlatPrices(flat, currency);
+  const scoreMeta = getScoreMeta(flat.score);
+  const addressLine = flat.street
+    ? [flat.street, flat.house].filter(Boolean).join(", ")
+    : flat.title;
+  const noteDirty = note !== flat.userNote;
+  const pricePerSqm =
+    flat.area && flat.area > 0 ? Math.round(flat.priceUah / flat.area) : null;
+  const isSaved = flat.status === "saved";
+  const isHidden = flat.status === "hidden";
+  const rawText = flat.rawText?.trim() || "";
+  const isLongText = rawText.length > 420;
+  const visibleText =
+    isLongText && !descExpanded ? `${rawText.slice(0, 420).trimEnd()}…` : rawText;
+
+  const handleCopyPhone = async () => {
+    if (!flat.phone) return;
+    try {
+      await navigator.clipboard.writeText(flat.phone);
+      const id = flat.id;
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl"
+      >
+        <SheetHeader className="border-b px-4 py-3 pr-12">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <SheetTitle className="text-xl font-bold tracking-tight">
+                {primary}
+              </SheetTitle>
+              <span className="text-xs font-normal text-muted-foreground">
+                {secondary}
+              </span>
+              {pricePerSqm && (
+                <span className="text-xs text-muted-foreground">
+                  · {formatMoney(pricePerSqm, "UAH")}/м²
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Badge className={cn("text-xs", scoreMeta.badgeClass)}>
+                {scoreMeta.label}
+              </Badge>
+              <SourceBadge source={flat.source} sourceLabel={flat.sourceLabel} />
+              <Button
+                type="button"
+                variant={isSaved ? "default" : "outline"}
+                size="icon-xs"
+                title={isSaved ? "Прибрати зі збережених" : "Зберегти"}
+                disabled={isUpdating}
+                onClick={() =>
+                  onUpdateFlat(flat.id, { status: isSaved ? "viewed" : "saved" })
+                }
+              >
+                <Heart className={cn("h-3.5 w-3.5", isSaved && "fill-current")} />
+              </Button>
+              <Button
+                type="button"
+                variant={isHidden ? "secondary" : "outline"}
+                size="icon-xs"
+                title={isHidden ? "Показати" : "Приховати"}
+                disabled={isUpdating}
+                onClick={() =>
+                  onUpdateFlat(flat.id, { status: isHidden ? "viewed" : "hidden" })
+                }
+              >
+                <EyeOff className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+
+          <SheetDescription className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="font-medium text-foreground">{addressLine}</span>
+            <span>· {flat.district}</span>
+            <span>· {formatPublishedDate(flat.publishedAt)}</span>
+            <Badge
+              variant="outline"
+              className={cn(
+                "ml-1 h-4 px-1.5 text-[10px]",
+                flat.inZone
+                  ? "border-emerald-300 text-emerald-700 dark:text-emerald-400"
+                  : "text-muted-foreground"
+              )}
+            >
+              {flat.inZone ? "У зоні" : "Поза зоною"}
+            </Badge>
+          </SheetDescription>
+        </SheetHeader>
+
+        {/* Scrollable content */}
+        <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          {/* Full photo carousel + thumbnail strip */}
+          <div className="space-y-2">
+            <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl bg-muted">
+              {flat.photos.length > 0 ? (
+                <Carousel
+                  setApi={setCarouselApi}
+                  opts={{ loop: flat.photos.length > 1 }}
+                  className="h-full w-full"
+                >
+                  <CarouselContent className="ml-0 h-full">
+                    {flat.photos.map((src, idx) => (
+                      <CarouselItem key={`${src}-${idx}`} className="h-full pl-0">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={src}
+                          alt={`${addressLine} фото ${idx + 1}`}
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                        />
+                      </CarouselItem>
+                    ))}
+                  </CarouselContent>
+                  {flat.photos.length > 1 && (
+                    <>
+                      <CarouselPrevious className="left-2 bg-background/85 backdrop-blur-xs" />
+                      <CarouselNext className="right-2 bg-background/85 backdrop-blur-xs" />
+                      <span className="pointer-events-none absolute right-2 bottom-2 rounded-full bg-black/65 px-2.5 py-0.5 text-xs font-medium text-white">
+                        {slide + 1} / {flat.photos.length}
+                      </span>
+                    </>
+                  )}
+                </Carousel>
+              ) : (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-muted-foreground">
+                  <ImageOff className="h-8 w-8" />
+                  <span className="text-xs">Немає фото</span>
+                </div>
+              )}
+            </div>
+
+            {flat.photos.length > 1 && (
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {flat.photos.map((src, idx) => (
+                  <button
+                    key={`thumb-${idx}`}
+                    type="button"
+                    onClick={() => carouselApi?.scrollTo(idx)}
+                    className={cn(
+                      "relative h-12 w-16 shrink-0 overflow-hidden rounded-md border transition-all",
+                      idx === slide
+                        ? "ring-2 ring-primary ring-offset-1"
+                        : "opacity-65 hover:opacity-100"
+                    )}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={getCardThumbUrl(src)}
+                      alt={`Мініатюра ${idx + 1}`}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Scam alerts */}
+          {(flat.internetPhoto || flat.newAccount) && (
+            <div className="space-y-2">
+              {flat.internetPhoto && (
+                <Alert variant="destructive">
+                  <AlertTriangle />
+                  <AlertTitle>🚨 КАРТИНКА З ІНТЕРНЕТУ</AlertTitle>
+                  <AlertDescription>
+                    Фото можуть бути взяті з інтернету або іншого оголошення.
+                  </AlertDescription>
+                </Alert>
+              )}
+              {flat.newAccount && (
+                <Alert variant="destructive">
+                  <AlertTriangle />
+                  <AlertTitle>⚠️ 1-day account</AlertTitle>
+                  <AlertDescription>
+                    Новий акаунт продавця — перевірте документи перед завдатком.
+                  </AlertDescription>
+                </Alert>
+              )}
+            </div>
+          )}
+
+          {/* 4-tile LUN Spec Grid */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-lg border bg-muted/30 px-3 py-2">
+              <div className="text-[11px] text-muted-foreground">Кімнати</div>
+              <div className="text-sm font-semibold">
+                {flat.studio
+                  ? "Студія"
+                  : flat.rooms != null
+                    ? `${flat.rooms} кімн.`
+                    : "Не вказано"}
+              </div>
+            </div>
+            <div className="rounded-lg border bg-muted/30 px-3 py-2">
+              <div className="text-[11px] text-muted-foreground">Площа</div>
+              <div className="text-sm font-semibold">
+                {flat.area != null ? `${flat.area} м²` : "Не вказано"}
+              </div>
+            </div>
+            <div className="rounded-lg border bg-muted/30 px-3 py-2">
+              <div className="text-[11px] text-muted-foreground">Поверх</div>
+              <div className="text-sm font-semibold">
+                {flat.floor != null
+                  ? flat.floorsTotal != null
+                    ? `${flat.floor} з ${flat.floorsTotal}`
+                    : `${flat.floor}`
+                  : "Не вказано"}
+              </div>
+            </div>
+            <div className="rounded-lg border bg-muted/30 px-3 py-2">
+              <div className="text-[11px] text-muted-foreground">
+                Опалення · {SELLER_LABELS[flat.seller]}
+              </div>
+              <div className="text-sm font-semibold">
+                {HEATING_LABELS[flat.heating]}
+              </div>
+            </div>
+          </div>
+
+          {/* AI Overview */}
+          <AiOverview flat={flat} onRecheck={onRecheck} isRechecking={isRechecking} />
+
+          {/* Listing description */}
+          <div className="space-y-2 rounded-xl border bg-card p-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Опис оголошення
+              </h3>
+              {isLongText && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => setExpandedId((prev) => (prev === flat.id ? null : flat.id))}
+                >
+                  {descExpanded ? "Згорнути" : "Читати повністю"}
+                </Button>
+              )}
+            </div>
+            <p className="text-sm font-medium">{flat.title}</p>
+            {visibleText ? (
+              <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/85">
+                {visibleText}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">Текст оголошення відсутній.</p>
+            )}
+          </div>
+
+          {/* One-click Status Pills & Personal Notes */}
+          <div className="space-y-3 rounded-xl border bg-card p-4">
+            <div className="space-y-1.5">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Статус
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {ALL_STATUSES.map((st) => (
+                  <Button
+                    key={st}
+                    type="button"
+                    size="xs"
+                    variant={flat.status === st ? "default" : "outline"}
+                    disabled={isUpdating}
+                    onClick={() => onUpdateFlat(flat.id, { status: st })}
+                  >
+                    {STATUS_LABELS[st]}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Особисті нотатки
+              </span>
+              <Textarea
+                value={note}
+                onChange={(e) => setNoteDraft({ id: flat.id, text: e.target.value })}
+                placeholder="Думки після дзвінка або перегляду..."
+                rows={3}
+              />
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!noteDirty || isUpdating}
+                  onClick={() => onUpdateFlat(flat.id, { userNote: note })}
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Зберегти нотатку
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Sticky bottom contact bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-background p-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {flat.phone && (
+              <>
+                <a
+                  href={`tel:${flat.phone}`}
+                  className={cn(buttonVariants({ variant: "default", size: "sm" }))}
+                >
+                  <Phone className="h-3.5 w-3.5" />
+                  {flat.phone}
+                </a>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  title="Копіювати телефон"
+                  onClick={handleCopyPhone}
+                >
+                  {copiedPhone ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              </>
+            )}
+            <a
+              href={flat.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Оригінал
+            </a>
+            <a
+              href={getGoogleMapsUrl(flat)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              Maps
+            </a>
+          </div>
+
+          <Link
+            href={`/flats/${flat.id}`}
+            className={cn(buttonVariants({ variant: "secondary", size: "sm" }))}
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+            Повна сторінка
+          </Link>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
