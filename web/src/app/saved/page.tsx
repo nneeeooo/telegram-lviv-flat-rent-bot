@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Heart, Home, PhoneCall, EyeOff, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { SourceBadge } from "@/components/flats/source-badge";
+import { getCardThumbUrl } from "@/components/flats/flat-utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -125,9 +126,12 @@ export default function SavedPage() {
 
               <div className="h-20 w-24 shrink-0 overflow-hidden rounded-md bg-muted">
                 {flat.photos[0] ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
                   <img
-                    src={flat.photos[0]}
+                    src={getCardThumbUrl(flat.photos[0])}
                     alt={flat.title}
+                    loading="lazy"
+                    decoding="async"
                     className="h-full w-full object-cover"
                   />
                 ) : (

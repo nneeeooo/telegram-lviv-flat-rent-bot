@@ -254,7 +254,7 @@ function ExploreContent() {
   );
 
   return (
-    <div className="mx-auto flex max-w-[1600px] flex-col">
+    <div className="mx-auto flex max-w-[1600px] flex-col bg-muted/25">
       <div className="sticky top-12 z-30 border-b bg-background/95 px-4 py-2.5 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <FilterBar
           filters={filters}

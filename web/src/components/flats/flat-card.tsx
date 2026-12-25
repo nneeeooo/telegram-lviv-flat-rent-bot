@@ -87,7 +87,7 @@ export const FlatCard = React.memo(function FlatCard({
       onMouseLeave={() => onHover?.(null)}
       onClick={() => onSelect?.(flat)}
       className={cn(
-        "cursor-pointer gap-0 py-0 transition-shadow hover:shadow-md",
+        "cursor-pointer gap-0 py-0 transition-all hover:-translate-y-0.5 hover:shadow-md",
         selected && "ring-2 ring-primary",
         isHidden && "opacity-60"
       )}
@@ -140,7 +140,8 @@ export const FlatCard = React.memo(function FlatCard({
                   }}
                   className="right-2 bg-background/85 backdrop-blur-xs opacity-0 transition-opacity group-hover/card:opacity-100"
                 />
-                <span className="pointer-events-none absolute right-2 bottom-2 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white">
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/45 to-transparent" />
+                <span className="pointer-events-none absolute right-2 bottom-2 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-medium tabular-nums text-white">
                   {currentSlide + 1} / {photos.length}
                 </span>
               </>
@@ -217,8 +218,8 @@ export const FlatCard = React.memo(function FlatCard({
       <div className="flex flex-col gap-2 p-3">
         <div className="flex items-baseline justify-between gap-2">
           <div className="flex flex-wrap items-baseline gap-2">
-            <span className="text-lg font-bold tracking-tight">{primary}</span>
-            <span className="text-xs text-muted-foreground">{secondary}</span>
+            <span className="text-lg font-bold tracking-tight tabular-nums">{primary}</span>
+            <span className="text-xs tabular-nums text-muted-foreground">{secondary}</span>
             {flat.previousPriceUah != null && flat.previousPriceUah !== flat.priceUah && (
               <Badge
                 variant="outline"
@@ -239,7 +240,14 @@ export const FlatCard = React.memo(function FlatCard({
           </span>
         </div>
 
-        <div className="line-clamp-1 text-sm font-medium text-foreground">{addressLine}</div>
+        <div className="line-clamp-1 text-sm font-medium text-foreground">
+          {addressLine}
+          {flat.district && (
+            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+              · {flat.district}
+            </span>
+          )}
+        </div>
 
         {specChips.length > 0 && (
           <div className="flex flex-wrap gap-1">

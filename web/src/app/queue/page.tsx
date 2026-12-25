@@ -17,7 +17,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { GeminiBadge } from "@/components/flats/gemini-badge";
 import { SourceBadge } from "@/components/flats/source-badge";
-import { isGeminiChecked } from "@/components/flats/flat-utils";
+import { getCardThumbUrl, isGeminiChecked } from "@/components/flats/flat-utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -173,7 +173,7 @@ export default function QueuePage() {
             onClick={() => markAllSeenMutation.mutate()}
           >
             <CheckCheck className="h-4 w-4" />
-            Mark all seen
+            Позначити все переглянутим
           </Button>
         </div>
       </div>
@@ -191,16 +191,16 @@ export default function QueuePage() {
 
       {isError && (
         <Card className="p-6 text-sm text-destructive">
-          Failed to load incoming queue. Check API connection.
+          Не вдалося завантажити чергу.
         </Card>
       )}
 
       {!isLoading && !isError && items.length === 0 && (
         <Card className="flex flex-col items-center justify-center gap-2 p-12 text-center">
           <Inbox className="h-8 w-8 text-muted-foreground" />
-          <p className="text-sm font-medium">Queue is empty</p>
+          <p className="text-sm font-medium">Черга порожня</p>
           <p className="text-xs text-muted-foreground">
-            New flats matching your zone will appear here automatically every 30s.
+            Нові оголошення з&apos;являються тут кожні 30 с.
           </p>
         </Card>
       )}
@@ -231,9 +231,12 @@ export default function QueuePage() {
               >
                 <div className="relative h-24 w-full shrink-0 overflow-hidden rounded-lg bg-muted sm:w-32">
                   {flat.photos[0] ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
                     <img
-                      src={flat.photos[0]}
+                      src={getCardThumbUrl(flat.photos[0])}
                       alt={flat.title}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   ) : (
