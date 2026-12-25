@@ -61,8 +61,8 @@ echo "Service: $(systemctl --user is-active flats-web.service)"
 echo "Login HTTP: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8095/login)"
 echo "Worker HTTP: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8095/maplibre-gl-worker.mjs)"
 TOK=$(podman exec flats-web printenv INGEST_TOKEN)
-echo "LUN sync: $(curl -s -X POST http://127.0.0.1:8095/api/sync/lun -H "Authorization: Bearer $TOK")"
 echo "Agy chat remake: $(curl -s --max-time 60 -X POST "http://127.0.0.1:8095/api/ai-queue/reset-chat?init=1" -H "Authorization: Bearer $TOK")"
+echo "LUN sync: $(curl -s -X POST http://127.0.0.1:8095/api/sync/lun -H "Authorization: Bearer $TOK")"
 '@
     $RemoteScriptLf = $RemoteScript -replace "`r`n", "`n"
     $LocalSh = Join-Path $StageDir "remote.sh"

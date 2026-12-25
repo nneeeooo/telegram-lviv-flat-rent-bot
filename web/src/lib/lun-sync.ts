@@ -121,6 +121,59 @@ export function sanitizeLunImageUrl(img: {
   return sanitizeHttpUrl(img.url);
 }
 
+function parseRscTextChunks(joined: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const headerRe = /(?:^|\n)([0-9a-f]+):T([0-9a-f]+),/gi;
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const bytes = encoder.encode(joined);
+
+  // Build quick byte-offset lookup only when T-chunks exist.
+  let m: RegExpExecArray | null;
+  const matches: Array<{ id: string; hexLen: number; charAfterComma: number }> = [];
+  while ((m = headerRe.exec(joined)) !== null) {
+    const hexLen = parseInt(m[2], 16);
+    if (Number.isFinite(hexLen) && hexLen > 0 && hexLen <= 20_000) {
+      matches.push({
+        id: m[1].toLowerCase(),
+        hexLen,
+        charAfterComma: m.index + m[0].length,
+      });
+    }
+  }
+  if (matches.length === 0) return map;
+
+  let charCursor = 0;
+  let byteCursor = 0;
+  for (const entry of matches) {
+    if (entry.charAfterComma > charCursor) {
+      byteCursor += encoder.encode(
+        joined.slice(charCursor, entry.charAfterComma)
+      ).length;
+      charCursor = entry.charAfterComma;
+    }
+    const endByte = Math.min(bytes.length, byteCursor + entry.hexLen);
+    const decoded = decoder.decode(bytes.subarray(byteCursor, endByte)).trim();
+    if (decoded) {
+      map.set(entry.id, decoded);
+    }
+  }
+  return map;
+}
+
+function resolveRscText(
+  raw: string | null | undefined,
+  chunks: Map<string, string>
+): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  const refMatch = trimmed.match(/^\$([0-9a-f]{1,6})$/i);
+  if (refMatch) {
+    return chunks.get(refMatch[1].toLowerCase()) ?? "";
+  }
+  return trimmed;
+}
+
 export function extractCardsFromHtml(html: string): LunCard[] {
   const pushRe = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
   const chunks: string[] = [];
@@ -137,6 +190,7 @@ export function extractCardsFromHtml(html: string): LunCard[] {
   }
 
   const joined = chunks.join("");
+  const textChunks = parseRscTextChunks(joined);
   const realtiesIdx = joined.indexOf('"realties":{');
   if (realtiesIdx < 0) return [];
   const cardsKeyIdx = joined.indexOf('"cards":[', realtiesIdx);
@@ -176,7 +230,13 @@ export function extractCardsFromHtml(html: string): LunCard[] {
   if (arrayEnd < 0) return [];
   try {
     const parsed = JSON.parse(joined.slice(arrayStart, arrayEnd));
-    return Array.isArray(parsed) ? (parsed as LunCard[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as LunCard[]).map((card) => ({
+      ...card,
+      text: resolveRscText(card.text, textChunks),
+      header: resolveRscText(card.header, textChunks) || card.header,
+      geo: resolveRscText(card.geo, textChunks) || card.geo,
+    }));
   } catch {
     return [];
   }
@@ -192,12 +252,18 @@ function detectDistrict(geo: string, fallback: string): string {
   return fallback;
 }
 
-function extractStreetFromText(text: string): string | null {
+export function extractStreetFromText(text: string): string | null {
   if (!text) return null;
-  const match = text.match(
-    /(?:^|[\s,«"(])(?:вул\.?|вулиця|просп\.?|проспект|пл\.?|площа)\s+([А-ЯІЇЄҐа-яіїєґ'’-]+(?:\s+[А-ЯІЇЄҐа-яіїєґ'’-]+)?)|^([А-ЯІЇЄҐа-яіїєґ'’-]+(?:\s+[А-ЯІЇЄҐа-яіїєґ'’-]+)?)\s+(?:вул\.?|вулиця|просп\.?)/i
+  const prefixMatch = text.match(
+    /(?:^|[\s,«"(])(?:вул\.?|вулиц[яію]|просп\.?|проспект[іу]?|пл\.?|площ[аіу]|бульв\.?|бульвар[іу]?)\s+(?:[А-ЯІЇЄҐ]\.\s*)?([А-ЯІЇЄҐа-яіїєґ'’-]+(?:\s+[А-ЯІЇЄҐа-яіїєґ'’-]+)?)/i
   );
-  const raw = (match?.[1] ?? match?.[2] ?? "")
+  const suffixMatch = text.match(
+    /^([А-ЯІЇЄҐа-яіїєґ'’-]+(?:\s+[А-ЯІЇЄҐа-яіїєґ'’-]+)?)\s+(?:вул\.?|вулиц[яію]|просп\.?)/i
+  );
+  const areaMatch = text.match(
+    /(?:^|[\s,«"(])(?:район|р-н)\s+([А-ЯІЇЄҐ][а-яіїєґ'’-]{3,})/i
+  );
+  const raw = (prefixMatch?.[1] ?? suffixMatch?.[1] ?? areaMatch?.[1] ?? "")
     .replace(/[.,;:!?»")]+$/g, "")
     .trim();
   if (raw.length < 3) return null;
@@ -218,6 +284,8 @@ function extractStreetFromText(text: string): string | null {
     "оренда",
     "кімната",
     "ціна",
+    "буд",
+    "будинок",
   ]);
   if (words.length > 1 && stopSecond.has(words[1].toLowerCase())) {
     return words[0].length >= 3 ? words[0] : null;
@@ -227,9 +295,11 @@ function extractStreetFromText(text: string): string | null {
 
 function matchStreet(
   geo: string,
-  header: string
+  header: string,
+  text = ""
 ): { street: string | null; house: string | null } {
-  const combined = `${geo} ${header}`.toLowerCase();
+  const textHead = text.slice(0, 320);
+  const combined = `${geo} ${header} ${textHead}`.toLowerCase();
   let matchedStreet: string | null = null;
 
   for (const entry of ALL_STREETS) {
@@ -245,12 +315,19 @@ function matchStreet(
 
   if (!matchedStreet) {
     matchedStreet =
-      extractStreetFromText(geo) ?? extractStreetFromText(header);
+      extractStreetFromText(geo) ??
+      extractStreetFromText(header) ??
+      extractStreetFromText(textHead);
   }
 
-  const houseMatch = (geo || header).match(
-    /,\s*(\d+[А-Яа-яA-Za-z0-9/-]{0,4})\b/
-  );
+  const houseSource = `${geo} ${header}`;
+  const houseMatch =
+    houseSource.match(/,\s*(\d+[А-Яа-яA-Za-z0-9/-]{0,4})\b/) ??
+    (matchedStreet
+      ? houseSource.match(
+          /(?:вул\.?|вулиц[яію]|просп\.?|проспект[іу]?|пл\.?|площ[аіу])\s+(?:[А-ЯІЇЄҐ]\.\s*)?[А-ЯІЇЄҐа-яіїєґ'’-]+(?:\s+[А-ЯІЇЄҐа-яіїєґ'’-]+)?[,\s]+(?:буд\.?\s*)?(\d+[А-Яа-яA-Za-z/-]{0,3})\b/i
+        )
+      : null);
   return {
     street: matchedStreet,
     house: houseMatch ? houseMatch[1] : null,
@@ -338,8 +415,12 @@ function cardToUpsertInput(
       : null;
   const geo = card.geo ?? "";
   const header = card.header ?? "";
+  const cleanText =
+    card.text && !/^\$[0-9a-f]{1,6}$/i.test(card.text.trim())
+      ? card.text.trim()
+      : "";
   const district = detectDistrict(geo, fallbackDistrict);
-  const { street, house } = matchStreet(geo, header);
+  const { street, house } = matchStreet(geo, header, cleanText);
 
   const heating = normalizeHeating(card.heatingSystemName);
   const seller: Seller =
@@ -426,7 +507,7 @@ function cardToUpsertInput(
     hasBalcony: categories.has("balcony"),
     geminiNotes: [],
     missingFields,
-    rawText: [header, geo, card.text].filter(Boolean).join("\n\n"),
+    rawText: [header, geo, cleanText].filter(Boolean).join("\n\n"),
     photos,
   };
 }

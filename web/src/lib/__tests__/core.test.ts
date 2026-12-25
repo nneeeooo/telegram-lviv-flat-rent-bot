@@ -12,6 +12,8 @@ import {
 } from "../auth";
 import { parseFlatFiltersFromSearchParams } from "../filter-params";
 import {
+  extractCardsFromHtml,
+  extractStreetFromText,
   sanitizeHttpUrl,
   sanitizeLunImageUrl,
   syncLunListings,
@@ -979,5 +981,31 @@ describe("API routes validation and photo path safety", () => {
     expect(saved?.score).toBe(5);
     expect(saved?.heating).toBe("individual");
     expect(saved?.seller).toBe("owner");
+  });
+
+  test("extractStreetFromText handles Ukrainian declensions, initials, and districts", () => {
+    expect(extractStreetFromText("Оренда 1 кім. квартири по вул. І. Пулюя")).toBe(
+      "Пулюя"
+    );
+    expect(extractStreetFromText("Оренда квартири по вулиці Глібова")).toBe(
+      "Глібова"
+    );
+    expect(extractStreetFromText("Оренда 2 кім квартири вул Пулюя 8")).toBe(
+      "Пулюя"
+    );
+    expect(extractStreetFromText("Здам 1-кімнатну квартиру, район Пасічної")).toBe(
+      "Пасічної"
+    );
+  });
+
+  test("extractCardsFromHtml resolves Next.js RSC Flight text chunks instead of $hex tokens", () => {
+    const desc = "Світла 2-кімнатна квартира, індивідуальне опалення, без тварин.";
+    const byteLenHex = Buffer.byteLength(desc, "utf8").toString(16);
+    const chunk1 = `6a:T${byteLenHex},${desc}\n`;
+    const chunk2 = `1:{"realties":{"cards":[{"id":999,"price":18000,"currency":"UAH","header":"Оренда вул. І. Пулюя","text":"$6a"}]}}`;
+    const html = `<script>self.__next_f.push([1,${JSON.stringify(chunk1)}])</script><script>self.__next_f.push([1,${JSON.stringify(chunk2)}])</script>`;
+    const cards = extractCardsFromHtml(html);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.text).toBe(desc);
   });
 });

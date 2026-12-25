@@ -168,6 +168,25 @@ export function FlatDetailSheet({
   const lightboxOpen =
     open && flat !== null && lightboxFlatId === flat.id && flat.photos.length > 0;
 
+  const isFlatQueued = Boolean(
+    flat &&
+      (flat.recheckRequested ||
+        flat.recheckStatus === "pending" ||
+        flat.recheckStatus === "processing")
+  );
+
+  React.useEffect(() => {
+    if (!open || !flat || !isFlatQueued) return;
+    const flatId = flat.id;
+    const timer = setInterval(() => {
+      queryClient.invalidateQueries({ queryKey: ["flats"] });
+      queryClient.invalidateQueries({ queryKey: ["flat", flatId] });
+      queryClient.invalidateQueries({ queryKey: ["ai-queue"] });
+      queryClient.invalidateQueries({ queryKey: ["queue-count"] });
+    }, 5_000);
+    return () => clearInterval(timer);
+  }, [open, flat, isFlatQueued, queryClient]);
+
   React.useEffect(() => {
     if (!carouselApi || !flat) return;
     const flatId = flat.id;
