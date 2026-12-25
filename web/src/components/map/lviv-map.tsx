@@ -35,6 +35,7 @@ export interface LvivMapProps {
   selectedStreets?: string[];
   onToggleStreet?: (shortName: string) => void;
   streetTiers?: Record<string, StreetTier>;
+  highlightedStreet?: string | null;
   className?: string;
   initialCenter?: [number, number];
   initialZoom?: number;
@@ -75,6 +76,7 @@ export const LvivMap = memo(function LvivMap({
   selectedStreets = [],
   onToggleStreet,
   streetTiers,
+  highlightedStreet = null,
   className,
   initialCenter = DEFAULT_CENTER,
   initialZoom = DEFAULT_ZOOM,
@@ -260,12 +262,13 @@ export const LvivMap = memo(function LvivMap({
     };
   }, [streetTiers]);
 
+  const activeHoverStreet = hoveredStreet?.shortName ?? highlightedStreet;
   const hoveredStreetFilter = useMemo(
     () =>
-      hoveredStreet?.shortName
-        ? (["==", ["get", "shortName"], hoveredStreet.shortName] as const)
+      activeHoverStreet
+        ? (["==", ["get", "shortName"], activeHoverStreet] as const)
         : (["==", ["get", "shortName"], "__none__"] as const),
-    [hoveredStreet?.shortName]
+    [activeHoverStreet]
   );
 
   return (
@@ -279,6 +282,7 @@ export const LvivMap = memo(function LvivMap({
         }}
         mapStyle={isDark ? MAP_STYLE_DARK : MAP_STYLE_LIGHT}
         interactiveLayerIds={[
+          "lviv-streets-hit",
           "lviv-streets-excluded",
           "lviv-streets-listed",
           "lviv-streets-adjacent",
@@ -323,6 +327,16 @@ export const LvivMap = memo(function LvivMap({
           type="geojson"
           data={streetsGeoWithTiers}
         >
+          <Layer
+            id="lviv-streets-hit"
+            type="line"
+            layout={{ "line-cap": "round", "line-join": "round" }}
+            paint={{
+              "line-color": "#000000",
+              "line-width": 22,
+              "line-opacity": 0.01,
+            }}
+          />
           <Layer
             id="lviv-streets-excluded"
             type="line"
