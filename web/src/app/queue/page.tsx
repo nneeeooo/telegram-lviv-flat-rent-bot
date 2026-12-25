@@ -789,47 +789,18 @@ function QueueContent() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-0.5">
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
-            Черга AI та нові оголошення
+            Черга AI
           </h1>
           <p className="text-xs text-muted-foreground sm:text-sm">
-            Статус перевірок Gemini AI та швидкий тріаж вхідних квартир
+            Автоматична перевірка Gemini AI та вхідні квартири
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           {lastUpdatedAt > 0 && (
             <span className="text-xs text-muted-foreground tabular-nums">
-              Оновлено о {formatUpdatedTime(lastUpdatedAt)}
+              Оновлено {formatUpdatedTime(lastUpdatedAt)}
             </span>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => resetChatMutation.mutate()}
-            disabled={resetChatMutation.isPending || !worker?.configured}
-            title="Перестворити новий чат agy-runner"
-          >
-            {resetChatMutation.isPending ? (
-              <Spinner className="size-3.5" />
-            ) : (
-              <MessageSquarePlus className="size-3.5" />
-            )}
-            Новий чат agy
-          </Button>
-          {activeTotal > 0 && !worker?.running && worker?.configured && (
-            <Button
-              variant="default"
-              size="sm"
-              onClick={() => kickWorkerMutation.mutate()}
-              disabled={kickWorkerMutation.isPending}
-            >
-              {kickWorkerMutation.isPending ? (
-                <Spinner className="size-3.5" />
-              ) : (
-                <Play className="size-3.5" />
-              )}
-              Запустити
-            </Button>
           )}
           <Button
             variant="outline"
@@ -874,20 +845,46 @@ function QueueContent() {
 
                 <Badge variant="outline" className="font-mono text-[11px]">
                   {worker.conversationId
-                    ? `agy chat: ${worker.conversationId.slice(0, 8)}`
-                    : "agy chat: очікує 1-го запиту"}
+                    ? `чат ${worker.conversationId.slice(0, 8)}`
+                    : "чат: очікує"}
                 </Badge>
 
                 <span className="text-muted-foreground tabular-nums">
-                  Ліміт: {worker.rateRemaining}/{worker.rateLimit} за 10 хв
+                  {worker.rateRemaining}/{worker.rateLimit} за 10 хв
                 </span>
               </div>
 
-              {worker.callsInChat > 0 && (
-                <span className="text-muted-foreground tabular-nums">
-                  Запитів у чаті: {worker.callsInChat}
-                </span>
-              )}
+              <div className="flex items-center gap-1.5">
+                {activeTotal > 0 && !worker.running && worker.configured && (
+                  <Button
+                    variant="default"
+                    size="xs"
+                    onClick={() => kickWorkerMutation.mutate()}
+                    disabled={kickWorkerMutation.isPending}
+                  >
+                    {kickWorkerMutation.isPending ? (
+                      <Spinner className="size-3" />
+                    ) : (
+                      <Play className="size-3" />
+                    )}
+                    Запустити
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => resetChatMutation.mutate()}
+                  disabled={resetChatMutation.isPending || !worker.configured}
+                  title="Перестворити новий чат agy-runner"
+                >
+                  {resetChatMutation.isPending ? (
+                    <Spinner className="size-3" />
+                  ) : (
+                    <MessageSquarePlus className="size-3" />
+                  )}
+                  Новий чат agy
+                </Button>
+              </div>
             </CardContent>
           </Card>
 

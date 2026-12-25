@@ -197,17 +197,16 @@ export const Navbar = React.memo(function Navbar() {
                   >
                     <Icon className="size-3.5" />
                     <span className="hidden md:inline">{item.label}</span>
-                    {item.showQueueBadges && aiPendingCount > 0 && (
+                    {item.showQueueBadges && aiPendingCount > 0 ? (
                       <Badge variant="secondary" className="h-4 gap-0.5 px-1 text-[10px] tabular-nums">
                         <GeminiIcon className="size-2.5" />
                         {aiPendingCount}
                       </Badge>
-                    )}
-                    {item.showQueueBadges && unreadCount > 0 && (
-                      <Badge variant="destructive" className="h-4 min-w-4 px-1 text-[10px] tabular-nums">
+                    ) : item.showQueueBadges && unreadCount > 0 ? (
+                      <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px] tabular-nums">
                         {unreadCount}
                       </Badge>
-                    )}
+                    ) : null}
                   </TooltipTrigger>
                   <TooltipContent side="bottom" className="md:hidden">
                     {tooltipLabel}
@@ -225,30 +224,11 @@ export const Navbar = React.memo(function Navbar() {
             size="sm"
             onClick={() => setPaletteOpen(true)}
             aria-label="Швидкі команди (Ctrl+K)"
-            className="gap-2 text-muted-foreground"
+            className="gap-1.5 text-muted-foreground"
           >
             <Search className="size-3.5" />
-            <span className="hidden lg:inline">Швидкий перехід...</span>
             <Kbd className="hidden sm:inline-flex">Ctrl K</Kbd>
           </Button>
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => setShortcutsOpen(true)}
-                  aria-label="Гарячі клавіші (?)"
-                  className="hidden sm:inline-flex"
-                />
-              }
-            >
-              <Keyboard className="size-4" />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">Гарячі клавіші (?)</TooltipContent>
-          </Tooltip>
 
           {user ? (
             <DropdownMenu>
@@ -336,6 +316,12 @@ export const Navbar = React.memo(function Navbar() {
                       <Moon className="size-4" />
                     )}
                     <span>{dark ? "Світла тема" : "Темна тема"}</span>
+                  </DropdownMenuItem>
+
+                  <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>
+                    <Keyboard className="size-4" />
+                    <span className="flex-1">Гарячі клавіші</span>
+                    <Kbd>?</Kbd>
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
 

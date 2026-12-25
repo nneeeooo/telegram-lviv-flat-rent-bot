@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AlertTriangle, EyeOff, Heart, ImageOff, Phone } from "lucide-react";
+import { AlertTriangle, EyeOff, Heart, ImageOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { FlatListing, FlatStatus } from "@/types/flat";
 import { Badge } from "@/components/ui/badge";
@@ -42,13 +42,10 @@ export interface FlatCardProps {
   onQuickRecheck?: (id: string) => void | Promise<void>;
 }
 
-const MAX_VISIBLE_DOTS = 5;
-
 export const FlatCard = React.memo(function FlatCard({
   flat,
   currency = "UAH",
   selected = false,
-  medianPricePerSqm = null,
   onSelect,
   onHover,
   onStatusChange,
@@ -70,13 +67,6 @@ export const FlatCard = React.memo(function FlatCard({
     flat.area != null && flat.area > 0 && flat.priceUah > 0
       ? Math.round(flat.priceUah / flat.area)
       : null;
-  const isGoodValue =
-    pricePerSqm != null &&
-    medianPricePerSqm != null &&
-    medianPricePerSqm > 0 &&
-    !flat.internetPhoto &&
-    !flat.newAccount &&
-    pricePerSqm <= medianPricePerSqm * 0.85;
 
   React.useEffect(() => {
     if (!carouselApi) return;
@@ -110,18 +100,6 @@ export const FlatCard = React.memo(function FlatCard({
   ]
     .filter((item): item is string => Boolean(item))
     .join(" · ");
-
-  const dotWindowStart =
-    photos.length <= MAX_VISIBLE_DOTS
-      ? 0
-      : Math.max(
-          0,
-          Math.min(
-            safeSlide - Math.floor(MAX_VISIBLE_DOTS / 2),
-            photos.length - MAX_VISIBLE_DOTS
-          )
-        );
-  const dotCount = Math.min(photos.length, MAX_VISIBLE_DOTS);
 
   const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;
@@ -209,33 +187,6 @@ export const FlatCard = React.memo(function FlatCard({
                   }}
                   className="right-2 h-7 w-7 border-0 bg-black/50 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/70 hover:text-white group-hover/card:opacity-100 focus-visible:opacity-100"
                 />
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/50 to-transparent" />
-                <div
-                  aria-hidden="true"
-                  className="absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1"
-                >
-                  {Array.from({ length: dotCount }).map((_, i) => {
-                    const slideIdx = dotWindowStart + i;
-                    const isActive = slideIdx === safeSlide;
-                    return (
-                      <button
-                        key={slideIdx}
-                        type="button"
-                        tabIndex={-1}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          carouselApi?.scrollTo(slideIdx);
-                        }}
-                        className={cn(
-                          "cursor-pointer rounded-full transition-all",
-                          isActive
-                            ? "h-1.5 w-2.5 bg-white"
-                            : "size-1.5 bg-white/55 hover:bg-white/85"
-                        )}
-                      />
-                    );
-                  })}
-                </div>
                 <span className="pointer-events-none absolute right-2 bottom-2 z-10 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
                   {safeSlide + 1}/{photos.length}
                 </span>
@@ -346,15 +297,6 @@ export const FlatCard = React.memo(function FlatCard({
             {pricePerSqm != null && (
               <span>· {formatMoney(pricePerSqm, "UAH")}/м²</span>
             )}
-            {isGoodValue && (
-              <Badge
-                variant="secondary"
-                title={`Нижче медіани ринку (${formatMoney(medianPricePerSqm!, "UAH")}/м²)`}
-                className="h-4 px-1.5 text-[10px] text-emerald-700 dark:text-emerald-300"
-              >
-                Вигідно/м²
-              </Badge>
-            )}
           </div>
         </div>
 
@@ -398,11 +340,6 @@ export const FlatCard = React.memo(function FlatCard({
                 Власник
               </span>
             </>
-          )}
-          {flat.phone && (
-            <span title={`Телефон: ${flat.phone}`} aria-label="Є номер телефону">
-              <Phone className="size-3" />
-            </span>
           )}
         </div>
 

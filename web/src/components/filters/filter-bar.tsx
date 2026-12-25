@@ -1,9 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import {
-  BarChart3Icon,
   ChevronDownIcon,
   Columns2Icon,
   LayoutGridIcon,
@@ -251,7 +249,6 @@ export function FilterBar({
   activeFilterCount,
   totalCount,
   isLoading,
-  analysisHref,
   streets: liveStreets,
   viewMode,
   onViewModeChange,
@@ -1255,32 +1252,8 @@ export function FilterBar({
           ))}
         </ToggleGroup>
 
-        {/* 6. Right-aligned Sort + All Filters Drawer */}
+        {/* 6. Right-aligned Saved Presets + All Filters Drawer */}
         <div className="ml-auto flex items-center gap-2">
-          <Select
-            items={SORT_OPTIONS}
-            value={filters.sort ?? "newest"}
-            onValueChange={(val) =>
-              setFilters({
-                sort: (val as FlatFilters["sort"]) ?? "newest",
-              })
-            }
-          >
-            <SelectTrigger
-              size="sm"
-              className="h-8 w-[142px] text-xs sm:w-[156px]"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {SORT_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
           <SavedSearches
             filters={filters}
             activeFilterCount={activeFilterCount}
@@ -1620,9 +1593,9 @@ export function FilterBar({
         </div>
       </div>
 
-      {/* Secondary Strip: Official shadcn Toggle pills + Active Chips + View Mode */}
-      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-        <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 lg:flex-wrap lg:overflow-visible">
+      {/* Secondary Strip: Slim quick toggles + active chips on left; count, sort & view mode on right */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto lg:flex-wrap lg:overflow-visible">
           <Toggle
             variant="outline"
             size="sm"
@@ -1642,46 +1615,6 @@ export function FilterBar({
             className="h-7 shrink-0 rounded-full px-2.5 text-xs"
           >
             Власник
-          </Toggle>
-          <Toggle
-            variant="outline"
-            size="sm"
-            pressed={filters.minScore === 4}
-            onPressedChange={(pressed) =>
-              setFilters({ minScore: pressed ? 4 : undefined })
-            }
-            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
-          >
-            AI 4+
-          </Toggle>
-          <Toggle
-            variant="outline"
-            size="sm"
-            pressed={Boolean(filters.hideScam)}
-            onPressedChange={(pressed) => setFilters({ hideScam: pressed })}
-            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
-          >
-            Без шахраїв
-          </Toggle>
-          <Toggle
-            variant="outline"
-            size="sm"
-            pressed={Boolean(filters.onlyBathtub)}
-            onPressedChange={(pressed) => setFilters({ onlyBathtub: pressed })}
-            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
-          >
-            Ванна
-          </Toggle>
-          <Toggle
-            variant="outline"
-            size="sm"
-            pressed={Boolean(filters.onlyDoubleBed)}
-            onPressedChange={(pressed) =>
-              setFilters({ onlyDoubleBed: pressed })
-            }
-            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
-          >
-            2-сп. ліжко
           </Toggle>
 
           {extraChips.length > 0 && (
@@ -1720,60 +1653,77 @@ export function FilterBar({
           )}
         </div>
 
-        {(typeof totalCount === "number" || analysisHref || onViewModeChange) && (
-          <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-muted-foreground sm:justify-end">
+        <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+          {typeof totalCount === "number" && (
             <span className="tabular-nums">
-              {isLoading ? "Оновлення..." : formatFlatsCount(totalCount ?? 0)}
+              {isLoading ? "Оновлення..." : formatFlatsCount(totalCount)}
             </span>
-            {analysisHref && (
-              <Link
-                href={analysisHref}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
+          )}
+          <Select
+            items={SORT_OPTIONS}
+            value={filters.sort ?? "newest"}
+            onValueChange={(val) =>
+              setFilters({
+                sort: (val as FlatFilters["sort"]) ?? "newest",
+              })
+            }
+          >
+            <SelectTrigger
+              size="sm"
+              className="h-7 w-[142px] text-xs sm:w-[152px]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SORT_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {onViewModeChange && viewMode && (
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              spacing={0}
+              aria-label="Режим відображення"
+              value={[viewMode]}
+              onValueChange={(vals) => {
+                const next = vals[0];
+                if (next === "list" || next === "split" || next === "map") {
+                  onViewModeChange(next);
+                }
+              }}
+              className="hidden lg:inline-flex"
+            >
+              <ToggleGroupItem
+                value="list"
+                title="Тільки список"
+                aria-label="Тільки список"
+                className="h-7"
               >
-                <BarChart3Icon className="size-3.5" />
-                <span>Аналіз</span>
-              </Link>
-            )}
-            {onViewModeChange && viewMode && (
-              <ToggleGroup
-                variant="outline"
-                size="sm"
-                spacing={0}
-                aria-label="Режим відображення"
-                value={[viewMode]}
-                onValueChange={(vals) => {
-                  const next = vals[0];
-                  if (next === "list" || next === "split" || next === "map") {
-                    onViewModeChange(next);
-                  }
-                }}
-                className="hidden lg:inline-flex"
+                <LayoutGridIcon className="size-3.5" />
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="split"
+                title="Список і карта"
+                aria-label="Список і карта"
+                className="h-7"
               >
-                <ToggleGroupItem
-                  value="list"
-                  title="Тільки список"
-                  aria-label="Тільки список"
-                >
-                  <LayoutGridIcon className="size-3.5" />
-                </ToggleGroupItem>
-                <ToggleGroupItem
-                  value="split"
-                  title="Список і карта"
-                  aria-label="Список і карта"
-                >
-                  <Columns2Icon className="size-3.5" />
-                </ToggleGroupItem>
-                <ToggleGroupItem
-                  value="map"
-                  title="Широка карта"
-                  aria-label="Широка карта"
-                >
-                  <MapIcon className="size-3.5" />
-                </ToggleGroupItem>
-              </ToggleGroup>
-            )}
-          </div>
-        )}
+                <Columns2Icon className="size-3.5" />
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="map"
+                title="Широка карта"
+                aria-label="Широка карта"
+                className="h-7"
+              >
+                <MapIcon className="size-3.5" />
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
+        </div>
       </div>
     </div>
   );

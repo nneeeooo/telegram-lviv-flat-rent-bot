@@ -577,7 +577,7 @@ function ExploreContent() {
 
   return (
     <div className="mx-auto flex max-w-[1600px] flex-col">
-      <div className="sticky top-13 z-30 border-b border-border/70 bg-background/90 px-4 py-2.5 backdrop-blur-md">
+      <div className="sticky top-13 z-30 border-b border-border/70 bg-background/90 px-4 py-2 backdrop-blur-md">
         <FilterBar
           filters={filters}
           setFilters={setFilters}
@@ -585,7 +585,6 @@ function ExploreContent() {
           activeFilterCount={activeFilterCount}
           totalCount={totalCount}
           isLoading={isLoading}
-          analysisHref={queryString ? `/analysis?${queryString}` : "/analysis"}
           streets={streetsData?.streets}
           viewMode={viewMode}
           onViewModeChange={handleViewModeChange}
