@@ -255,7 +255,7 @@ function ExploreContent() {
 
   return (
     <div className="mx-auto flex max-w-[1600px] flex-col">
-      <div className="sticky top-14 z-30 border-b bg-background/95 px-4 py-2.5 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      <div className="sticky top-12 z-30 border-b bg-background/95 px-4 py-2.5 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <FilterBar
           filters={filters}
           setFilters={setFilters}
@@ -269,7 +269,7 @@ function ExploreContent() {
       {/* Desktop split layout */}
       <div className="hidden gap-4 p-4 lg:grid lg:grid-cols-[1fr_46%]">
         <div>{listPanel}</div>
-        <div className="sticky top-[7.5rem] h-[calc(100vh-8.5rem)] overflow-hidden rounded-xl border">
+        <div className="sticky top-[6.75rem] h-[calc(100vh-7.75rem)] overflow-hidden rounded-xl border">
           {mapNode("h-full w-full")}
         </div>
       </div>

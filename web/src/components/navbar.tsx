@@ -28,11 +28,11 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Explore", icon: Building2 },
-  { href: "/queue", label: "Queue", icon: Inbox, showUnread: true },
-  { href: "/saved", label: "Saved", icon: Heart },
-  { href: "/streets", label: "Streets", icon: MapPin },
-  { href: "/analysis", label: "Analysis", icon: BarChart3 },
+  { href: "/", label: "Пошук", icon: Building2 },
+  { href: "/queue", label: "Черга", icon: Inbox, showUnread: true },
+  { href: "/saved", label: "Збережені", icon: Heart },
+  { href: "/streets", label: "Вулиці", icon: MapPin },
+  { href: "/analysis", label: "Аналіз", icon: BarChart3 },
 ];
 
 interface AuthMeResponse {
@@ -53,8 +53,9 @@ function getInitials(name?: string, email?: string): string {
   return src.slice(0, 2).toUpperCase();
 }
 
-export function Navbar() {
+export const Navbar = React.memo(function Navbar() {
   const pathname = usePathname();
+  const isLoginPage = pathname === "/login";
   const queryClient = useQueryClient();
   const [dark, setDark] = React.useState(false);
   const [menuOpen, setMenuOpen] = React.useState(false);
@@ -69,13 +70,15 @@ export function Navbar() {
     queueMicrotask(() => setDark(isDark));
   }, []);
 
-  const toggleTheme = () => {
-    const next = !dark;
-    setDark(next);
-    document.documentElement.classList.toggle("dark", next);
-    localStorage.setItem("flats-theme", next ? "dark" : "light");
-    window.dispatchEvent(new CustomEvent("flats-theme-change", { detail: next }));
-  };
+  const toggleTheme = React.useCallback(() => {
+    setDark((prev) => {
+      const next = !prev;
+      document.documentElement.classList.toggle("dark", next);
+      localStorage.setItem("flats-theme", next ? "dark" : "light");
+      window.dispatchEvent(new CustomEvent("flats-theme-change", { detail: next }));
+      return next;
+    });
+  }, []);
 
   const syncMutation = useMutation({
     mutationFn: async () => {
@@ -96,6 +99,7 @@ export function Navbar() {
 
   const { data: queueData } = useQuery<{ unreadCount?: number }>({
     queryKey: ["queue-count"],
+    enabled: !isLoginPage,
     queryFn: async () => {
       const res = await fetch("/api/queue?countOnly=1");
       if (!res.ok) return { unreadCount: 0 };
@@ -106,6 +110,8 @@ export function Navbar() {
 
   const { data: authData } = useQuery<AuthMeResponse>({
     queryKey: ["auth-me"],
+    enabled: !isLoginPage,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const res = await fetch("/api/auth/me");
       if (!res.ok) return { authenticated: false, user: null };
@@ -113,22 +119,26 @@ export function Navbar() {
     },
   });
 
+  if (isLoginPage) {
+    return null;
+  }
+
   const unreadCount = queueData?.unreadCount ?? 0;
   const user = authData?.authenticated ? authData.user : null;
   const initials = getInitials(user?.name, user?.email);
 
   return (
     <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-      <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between px-4">
-        <div className="flex items-center gap-6">
-          <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
-            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
+      <div className="mx-auto flex h-12 max-w-[1600px] items-center justify-between gap-2 px-4">
+        <div className="flex min-w-0 items-center gap-4">
+          <Link href="/" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
+            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
               L
             </span>
-            <span className="hidden sm:inline">Lviv Flats</span>
+            <span className="hidden text-sm sm:inline">Lviv Flats</span>
           </Link>
 
-          <nav className="flex items-center gap-1">
+          <nav className="flex items-center gap-0.5 overflow-x-auto">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active =
@@ -138,18 +148,18 @@ export function Navbar() {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:text-sm",
                     active
                       ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
                       : "text-muted-foreground hover:bg-muted hover:text-foreground"
                   )}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-3.5 w-3.5" />
                   <span className="hidden md:inline">{item.label}</span>
                   {item.showUnread && unreadCount > 0 && (
                     <Badge
                       variant={active ? "secondary" : "destructive"}
-                      className="ml-0.5 h-5 min-w-5 px-1.5 text-[11px]"
+                      className="ml-0.5 h-4 min-w-4 px-1 text-[10px]"
                     >
                       {unreadCount}
                     </Badge>
@@ -160,7 +170,7 @@ export function Navbar() {
           </nav>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center">
           {user ? (
             <Popover open={menuOpen} onOpenChange={setMenuOpen}>
               <PopoverTrigger
@@ -168,13 +178,13 @@ export function Navbar() {
                   <button
                     type="button"
                     aria-label="Меню акаунту"
-                    className="relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border bg-zinc-900 text-xs font-semibold text-white transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-zinc-100 dark:text-zinc-900"
+                    className="relative flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border bg-zinc-900 text-[11px] font-semibold text-white transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-zinc-100 dark:text-zinc-900"
                   />
                 }
               >
                 <span>{initials}</span>
                 {syncMutation.isPending && (
-                  <span className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-emerald-500" />
+                  <span className="absolute -right-0.5 -bottom-0.5 h-2 w-2 animate-ping rounded-full bg-emerald-500" />
                 )}
               </PopoverTrigger>
 
@@ -251,9 +261,9 @@ export function Navbar() {
           ) : (
             <Link
               href="/login"
-              className={buttonVariants({ variant: "outline", size: "sm" })}
+              className={buttonVariants({ variant: "outline", size: "xs" })}
             >
-              <LogIn className="mr-1.5 h-4 w-4" />
+              <LogIn className="mr-1 h-3.5 w-3.5" />
               Увійти
             </Link>
           )}
@@ -261,4 +271,4 @@ export function Navbar() {
       </div>
     </header>
   );
-}
+});
