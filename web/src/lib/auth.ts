@@ -8,15 +8,36 @@ import {
   type JWTPayload,
 } from "jose";
 
+function normalizeProto(raw: string | undefined): "http" | "https" | null {
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  if (lower === "http" || lower === "https") return lower;
+  return null;
+}
+
+function isValidHostHeader(raw: string | undefined): raw is string {
+  if (!raw || /[\u0000-\u0020\u007f/@\\?#]/.test(raw)) return false;
+  try {
+    const parsed = new URL(`https://${raw}`);
+    return parsed.host.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function getPublicOrigin(request: NextRequest): string {
   const fwdHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const fwdProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  if (fwdHost) {
-    return `${fwdProto || "https"}://${fwdHost}`;
+  const fwdProto = normalizeProto(
+    request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim()
+  );
+  if (isValidHostHeader(fwdHost)) {
+    return new URL(`${fwdProto ?? "https"}://${fwdHost}`).origin;
   }
   const host = request.headers.get("host")?.trim();
-  if (host && !host.startsWith("0.0.0.0")) {
-    return `${fwdProto || request.nextUrl.protocol.replace(":", "") || "https"}://${host}`;
+  if (isValidHostHeader(host) && !host.startsWith("0.0.0.0")) {
+    const fallbackProto =
+      normalizeProto(request.nextUrl.protocol.replace(":", "")) ?? "https";
+    return new URL(`${fwdProto ?? fallbackProto}://${host}`).origin;
   }
   if (process.env.AUTH_REDIRECT_URI) {
     try {
@@ -36,10 +57,13 @@ export function verifyBearerToken(
   request: NextRequest,
   expectedSecret: string | undefined
 ): boolean {
-  if (!expectedSecret) return false;
+  if (!expectedSecret || expectedSecret.trim().length === 0) return false;
   const auth = request.headers.get("authorization") ?? "";
-  if (!auth.startsWith("Bearer ")) return false;
-  const provided = auth.slice("Bearer ".length);
+  if (auth.length <= 7 || auth.slice(0, 7).toLowerCase() !== "bearer ") {
+    return false;
+  }
+  const provided = auth.slice(7);
+  if (provided.length === 0) return false;
   const a = createHash("sha256").update(provided).digest();
   const b = createHash("sha256").update(expectedSecret).digest();
   return timingSafeEqual(a, b);
@@ -131,10 +155,24 @@ export function codeChallengeS256(verifier: string): string {
 }
 
 export function sanitizeNextPath(raw: string | null | undefined): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) {
+  if (!raw) return "/";
+  // Reject control characters and backslashes that browsers normalize to '/'
+  if (/[\u0000-\u001f\u007f\\]/.test(raw)) {
     return "/";
   }
-  return raw;
+  if (!raw.startsWith("/") || raw.startsWith("//")) {
+    return "/";
+  }
+  try {
+    const base = "https://local.invalid";
+    const parsed = new URL(raw, base);
+    if (parsed.origin !== base) {
+      return "/";
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "/";
+  }
 }
 
 export async function signSessionToken(user: AuthUser): Promise<string> {
@@ -254,6 +292,7 @@ export async function exchangeCodeAndVerifyIdToken(params: {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
     cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (!tokenRes.ok) {

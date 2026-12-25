@@ -11,12 +11,13 @@ const batchSchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
+  const headers = { "Cache-Control": "no-store" };
   if (request.nextUrl.searchParams.get("countOnly") === "1") {
     const pendingCount = await getAiQueuePendingCount();
-    return NextResponse.json({ pendingCount });
+    return NextResponse.json({ pendingCount }, { headers });
   }
   const queue = await getAiQueue();
-  return NextResponse.json(queue);
+  return NextResponse.json(queue, { headers });
 }
 
 export async function POST(request: NextRequest) {

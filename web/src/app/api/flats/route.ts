@@ -7,5 +7,8 @@ export async function GET(request: NextRequest) {
     request.nextUrl.searchParams
   );
   const items = await queryFlats(filters);
-  return NextResponse.json({ items, total: items.length });
+  return NextResponse.json(
+    { items, total: items.length },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

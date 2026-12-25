@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db";
 import {
   listingPhotos,
@@ -56,12 +56,34 @@ const DB_CACHE_TTL_MS = 10_000;
 const globalForStore = globalThis as unknown as {
   __flatMemoryStore?: MemoryStore;
   __flatDbCache?: { items: FlatListing[]; expiresAt: number };
+  __flatDbCacheGen?: number;
   __streetOverridesReady?: boolean;
   __priceHistoryReady?: boolean;
 };
 
 export function invalidateDbCache() {
   globalForStore.__flatDbCache = undefined;
+  globalForStore.__flatDbCacheGen = (globalForStore.__flatDbCacheGen ?? 0) + 1;
+}
+
+function getPgErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  const e = err as { code?: unknown; cause?: { code?: unknown } };
+  if (typeof e.code === "string") return e.code;
+  if (e.cause && typeof e.cause.code === "string") return e.cause.code;
+  return undefined;
+}
+
+function normalizeRecheckStatus(status: string | undefined): RecheckStatus {
+  if (
+    status === "pending" ||
+    status === "processing" ||
+    status === "done" ||
+    status === "failed"
+  ) {
+    return status;
+  }
+  return "idle";
 }
 
 function getMemoryStore(): MemoryStore {
@@ -88,18 +110,46 @@ function getMemoryStore(): MemoryStore {
   return globalForStore.__flatMemoryStore;
 }
 
-async function ensurePriceHistoryTable(db: Database) {
-  if (globalForStore.__priceHistoryReady) return;
-  await db.execute(sql`
-    CREATE TABLE IF NOT EXISTS listing_price_history (
-      id SERIAL PRIMARY KEY,
-      listing_id TEXT NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
-      price_uah INTEGER NOT NULL,
-      price_usd INTEGER NOT NULL,
-      recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-  globalForStore.__priceHistoryReady = true;
+async function ensurePriceHistoryTable(db: Database): Promise<boolean> {
+  if (globalForStore.__priceHistoryReady) return true;
+  try {
+    await db.execute(sql`SELECT 1 FROM listing_price_history LIMIT 0`);
+    globalForStore.__priceHistoryReady = true;
+    return true;
+  } catch (probeErr) {
+    const code = getPgErrorCode(probeErr);
+    if (code === "42501") {
+      return false;
+    }
+    if (code && code !== "42P01") {
+      throw probeErr;
+    }
+  }
+
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS listing_price_history (
+        id SERIAL PRIMARY KEY,
+        listing_id TEXT NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+        price_uah INTEGER NOT NULL,
+        price_usd INTEGER NOT NULL,
+        recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    globalForStore.__priceHistoryReady = true;
+    return true;
+  } catch (ddlErr) {
+    if (getPgErrorCode(ddlErr) === "42501") {
+      try {
+        await db.execute(sql`SELECT 1 FROM listing_price_history LIMIT 0`);
+        globalForStore.__priceHistoryReady = true;
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    throw ddlErr;
+  }
 }
 
 async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
@@ -108,7 +158,8 @@ async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
     return cached.items;
   }
 
-  await ensurePriceHistoryTable(db);
+  const cacheGen = globalForStore.__flatDbCacheGen ?? 0;
+  const hasPriceHistory = await ensurePriceHistoryTable(db);
 
   const [rows, stateRows, photoRows, recheckRows, priceHistoryRows] =
     await Promise.all([
@@ -118,11 +169,17 @@ async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
       db
         .select()
         .from(recheckQueue)
-        .where(inArray(recheckQueue.status, ["pending", "processing"])),
-      db
-        .select()
-        .from(listingPriceHistory)
-        .orderBy(desc(listingPriceHistory.recordedAt)),
+        .where(inArray(recheckQueue.status, ["pending", "processing"]))
+        .orderBy(desc(recheckQueue.requestedAt), desc(recheckQueue.id)),
+      hasPriceHistory
+        ? db
+            .select()
+            .from(listingPriceHistory)
+            .orderBy(
+              desc(listingPriceHistory.recordedAt),
+              desc(listingPriceHistory.id)
+            )
+        : Promise.resolve([]),
     ]);
 
   const stateById = new Map(stateRows.map((s) => [s.listingId, s]));
@@ -134,14 +191,9 @@ async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
   }
   const recheckById = new Map<string, { status: RecheckStatus; requestedAt: string }>();
   for (const r of recheckRows) {
-    if (!recheckById.has(r.listingId)) {
-      const st: RecheckStatus =
-        r.status === "pending" ||
-        r.status === "processing" ||
-        r.status === "done" ||
-        r.status === "failed"
-          ? r.status
-          : "idle";
+    const st = normalizeRecheckStatus(r.status);
+    const existing = recheckById.get(r.listingId);
+    if (!existing || (existing.status !== "processing" && st === "processing")) {
       recheckById.set(r.listingId, {
         status: st,
         requestedAt: r.requestedAt.toISOString(),
@@ -157,6 +209,7 @@ async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
 
   const result = rows.map((row) => {
     const st = stateById.get(row.id);
+    const prevPrice = prevPriceById.get(row.id);
     return {
       id: row.id,
       externalId: row.externalId,
@@ -169,10 +222,7 @@ async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
       priceUah: row.priceUah,
       priceUsd: row.priceUsd,
       previousPriceUah:
-        prevPriceById.get(row.id) !== undefined &&
-        prevPriceById.get(row.id) !== row.priceUah
-          ? prevPriceById.get(row.id)
-          : null,
+        prevPrice !== undefined && prevPrice !== row.priceUah ? prevPrice : null,
       street: row.street,
       house: row.house,
       district: row.district,
@@ -212,10 +262,12 @@ async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
     };
   });
 
-  globalForStore.__flatDbCache = {
-    items: result,
-    expiresAt: Date.now() + DB_CACHE_TTL_MS,
-  };
+  if ((globalForStore.__flatDbCacheGen ?? 0) === cacheGen) {
+    globalForStore.__flatDbCache = {
+      items: result,
+      expiresAt: Date.now() + DB_CACHE_TTL_MS,
+    };
+  }
   return result;
 }
 
@@ -339,31 +391,59 @@ export async function queryFlats(filters: FlatFilters = {}): Promise<FlatListing
 }
 
 export async function getFlatById(id: string): Promise<FlatListing | null> {
+  const normalizedId = id.trim();
+  if (!normalizedId) return null;
+
   const db = getDb();
   if (!db) {
-    return getMemoryStore().listings.find((item) => item.id === id) ?? null;
+    return getMemoryStore().listings.find((item) => item.id === normalizedId) ?? null;
   }
 
-  const [row] = await db.select().from(listings).where(eq(listings.id, id)).limit(1);
+  const [row] = await db
+    .select()
+    .from(listings)
+    .where(eq(listings.id, normalizedId))
+    .limit(1);
   if (!row) return null;
 
-  const [stRows, photoRows, recheckRows] = await Promise.all([
-    db.select().from(userFlatStates).where(eq(userFlatStates.listingId, id)).limit(1),
+  const hasPriceHistory = await ensurePriceHistoryTable(db);
+
+  const [stRows, photoRows, recheckRows, priceHistoryRows] = await Promise.all([
+    db
+      .select()
+      .from(userFlatStates)
+      .where(eq(userFlatStates.listingId, normalizedId))
+      .limit(1),
     db
       .select()
       .from(listingPhotos)
-      .where(eq(listingPhotos.listingId, id))
+      .where(eq(listingPhotos.listingId, normalizedId))
       .orderBy(asc(listingPhotos.sortOrder)),
     db
       .select()
       .from(recheckQueue)
-      .where(eq(recheckQueue.listingId, id))
-      .orderBy(desc(recheckQueue.requestedAt))
-      .limit(1),
+      .where(eq(recheckQueue.listingId, normalizedId))
+      .orderBy(desc(recheckQueue.requestedAt), desc(recheckQueue.id))
+      .limit(10),
+    hasPriceHistory
+      ? db
+          .select({ priceUah: listingPriceHistory.priceUah })
+          .from(listingPriceHistory)
+          .where(eq(listingPriceHistory.listingId, normalizedId))
+          .orderBy(
+            desc(listingPriceHistory.recordedAt),
+            desc(listingPriceHistory.id)
+          )
+          .limit(1)
+      : Promise.resolve([]),
   ]);
 
   const st = stRows[0];
-  const latestRecheck = recheckRows[0];
+  const latestRecheck =
+    recheckRows.find((r) => r.status === "processing") ??
+    recheckRows.find((r) => r.status === "pending") ??
+    recheckRows[0];
+  const prevPrice = priceHistoryRows[0]?.priceUah;
 
   return {
     id: row.id,
@@ -376,6 +456,8 @@ export async function getFlatById(id: string): Promise<FlatListing | null> {
     priceCurrency: row.priceCurrency as "UAH" | "USD" | "EUR",
     priceUah: row.priceUah,
     priceUsd: row.priceUsd,
+    previousPriceUah:
+      prevPrice !== undefined && prevPrice !== row.priceUah ? prevPrice : null,
     street: row.street,
     house: row.house,
     district: row.district,
@@ -411,13 +493,7 @@ export async function getFlatById(id: string): Promise<FlatListing | null> {
     userNote: st?.userNote ?? "",
     recheckRequested:
       latestRecheck?.status === "pending" || latestRecheck?.status === "processing",
-    recheckStatus:
-      latestRecheck?.status === "pending" ||
-      latestRecheck?.status === "processing" ||
-      latestRecheck?.status === "done" ||
-      latestRecheck?.status === "failed"
-        ? (latestRecheck.status as RecheckStatus)
-        : "idle",
+    recheckStatus: normalizeRecheckStatus(latestRecheck?.status),
     recheckRequestedAt: latestRecheck?.requestedAt.toISOString() ?? null,
   };
 }
@@ -426,59 +502,80 @@ export async function updateFlatState(
   id: string,
   patch: { status?: FlatStatus; userNote?: string }
 ): Promise<FlatListing | null> {
+  const normalizedId = id.trim();
+  if (!normalizedId) return null;
+
   const db = getDb();
   if (!db) {
     const store = getMemoryStore();
-    const target = store.listings.find((item) => item.id === id);
+    const target = store.listings.find((item) => item.id === normalizedId);
     if (!target) return null;
     if (patch.status !== undefined) target.status = patch.status;
     if (patch.userNote !== undefined) target.userNote = patch.userNote;
     return target;
   }
 
-  const existing = await getFlatById(id);
-  if (!existing) return null;
+  const [exists] = await db
+    .select({ id: listings.id })
+    .from(listings)
+    .where(eq(listings.id, normalizedId))
+    .limit(1);
+  if (!exists) return null;
 
-  const nextStatus = patch.status ?? existing.status;
-  const nextNote = patch.userNote ?? existing.userNote;
+  if (patch.status === undefined && patch.userNote === undefined) {
+    return getFlatById(normalizedId);
+  }
 
-  await db
-    .insert(userFlatStates)
-    .values({
-      listingId: id,
-      status: nextStatus,
-      userNote: nextNote,
-      updatedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: userFlatStates.listingId,
-      set: {
-        status: nextStatus,
-        userNote: nextNote,
-        updatedAt: new Date(),
-      },
-    });
+  const now = new Date();
+  const conflictSet: Partial<typeof userFlatStates.$inferInsert> = {
+    updatedAt: now,
+  };
+  if (patch.status !== undefined) conflictSet.status = patch.status;
+  if (patch.userNote !== undefined) conflictSet.userNote = patch.userNote;
+
+  try {
+    await db
+      .insert(userFlatStates)
+      .values({
+        listingId: normalizedId,
+        status: patch.status ?? "new",
+        userNote: patch.userNote ?? "",
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: userFlatStates.listingId,
+        set: conflictSet,
+      });
+  } catch (err) {
+    if (getPgErrorCode(err) === "23503") {
+      return null;
+    }
+    throw err;
+  }
 
   invalidateDbCache();
-  return getFlatById(id);
+  return getFlatById(normalizedId);
 }
 
 export async function requestRecheck(id: string): Promise<boolean> {
+  const normalizedId = id.trim();
+  if (!normalizedId) return false;
+
   const db = getDb();
   if (!db) {
     const store = getMemoryStore();
-    const target = store.listings.find((item) => item.id === id);
+    const target = store.listings.find((item) => item.id === normalizedId);
     if (!target) return false;
     const existingActive = store.recheckJobs.find(
       (j) =>
-        j.listingId === id &&
+        j.listingId === normalizedId &&
         (j.status === "pending" || j.status === "processing")
     );
     if (!existingActive) {
       const now = new Date().toISOString();
       store.recheckJobs.push({
         id: store.nextRecheckId++,
-        listingId: id,
+        listingId: normalizedId,
         status: "pending",
         requestedAt: now,
         processedAt: null,
@@ -493,7 +590,7 @@ export async function requestRecheck(id: string): Promise<boolean> {
   const [row] = await db
     .select({ id: listings.id })
     .from(listings)
-    .where(eq(listings.id, id))
+    .where(eq(listings.id, normalizedId))
     .limit(1);
   if (!row) return false;
 
@@ -502,7 +599,7 @@ export async function requestRecheck(id: string): Promise<boolean> {
     .from(recheckQueue)
     .where(
       and(
-        eq(recheckQueue.listingId, id),
+        eq(recheckQueue.listingId, normalizedId),
         inArray(recheckQueue.status, ["pending", "processing"])
       )
     )
@@ -510,7 +607,7 @@ export async function requestRecheck(id: string): Promise<boolean> {
 
   if (existingActive.length === 0) {
     await db.insert(recheckQueue).values({
-      listingId: id,
+      listingId: normalizedId,
       status: "pending",
       requestedAt: new Date(),
     });
@@ -520,7 +617,9 @@ export async function requestRecheck(id: string): Promise<boolean> {
 }
 
 export async function enqueueBatchRecheck(ids: string[]): Promise<number> {
-  const uniqueIds = Array.from(new Set(ids.filter(Boolean))).slice(0, 20);
+  const uniqueIds = Array.from(
+    new Set(ids.map((id) => id.trim()).filter(Boolean))
+  ).slice(0, 20);
   if (uniqueIds.length === 0) return 0;
 
   const db = getDb();
@@ -587,14 +686,17 @@ export async function enqueueBatchRecheck(ids: string[]): Promise<number> {
 }
 
 export async function cancelRecheck(listingId: string): Promise<boolean> {
+  const normalizedId = listingId.trim();
+  if (!normalizedId) return false;
+
   const db = getDb();
   if (!db) {
     const store = getMemoryStore();
     const before = store.recheckJobs.length;
     store.recheckJobs = store.recheckJobs.filter(
-      (j) => !(j.listingId === listingId && j.status === "pending")
+      (j) => !(j.listingId === normalizedId && j.status === "pending")
     );
-    const target = store.listings.find((item) => item.id === listingId);
+    const target = store.listings.find((item) => item.id === normalizedId);
     if (target && target.recheckStatus === "pending") {
       target.recheckRequested = false;
       target.recheckStatus = "idle";
@@ -607,7 +709,7 @@ export async function cancelRecheck(listingId: string): Promise<boolean> {
     .delete(recheckQueue)
     .where(
       and(
-        eq(recheckQueue.listingId, listingId),
+        eq(recheckQueue.listingId, normalizedId),
         eq(recheckQueue.status, "pending")
       )
     )
@@ -733,7 +835,7 @@ export async function getAiQueue(): Promise<AiQueueResponse> {
   return {
     active,
     history: history.slice(0, 30),
-    unchecked: uncheckedCandidates.slice(0, 20),
+    unchecked: uncheckedCandidates.slice(0, 60),
     stats: {
       pending: pendingCount,
       processing: processingCount,
@@ -760,10 +862,19 @@ export async function getQueueUnreadCount(): Promise<number> {
 }
 
 export async function markQueueSeen(ids?: string[]): Promise<number> {
+  const hasExplicitIds = ids !== undefined;
+  const normalizedIds = hasExplicitIds
+    ? Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)))
+    : null;
+
+  if (hasExplicitIds && (!normalizedIds || normalizedIds.length === 0)) {
+    return 0;
+  }
+
   const db = getDb();
   if (!db) {
     const store = getMemoryStore();
-    const idSet = ids && ids.length > 0 ? new Set(ids) : null;
+    const idSet = normalizedIds ? new Set(normalizedIds) : null;
     let updated = 0;
     for (const item of store.listings) {
       if (item.status === "new" && (!idSet || idSet.has(item.id))) {
@@ -774,34 +885,47 @@ export async function markQueueSeen(ids?: string[]): Promise<number> {
     return updated;
   }
 
-  const currentNew = await queryFlats({ status: "new" });
-  const idSet = ids && ids.length > 0 ? new Set(ids) : null;
-  const targetIds = currentNew
-    .filter((item) => !idSet || idSet.has(item.id))
-    .map((item) => item.id);
+  const rows = await db
+    .select({ id: listings.id })
+    .from(listings)
+    .leftJoin(userFlatStates, eq(listings.id, userFlatStates.listingId))
+    .where(
+      normalizedIds
+        ? and(
+            inArray(listings.id, normalizedIds),
+            or(isNull(userFlatStates.status), eq(userFlatStates.status, "new"))
+          )
+        : or(isNull(userFlatStates.status), eq(userFlatStates.status, "new"))
+    );
 
+  const targetIds = rows.map((r) => r.id);
   if (targetIds.length === 0) return 0;
 
-  await db
+  const now = new Date();
+  const updatedRows = await db
     .insert(userFlatStates)
     .values(
       targetIds.map((listingId) => ({
         listingId,
         status: "viewed",
         userNote: "",
-        updatedAt: new Date(),
+        updatedAt: now,
       }))
     )
     .onConflictDoUpdate({
       target: userFlatStates.listingId,
       set: {
         status: "viewed",
-        updatedAt: new Date(),
+        updatedAt: now,
       },
-    });
+      setWhere: eq(userFlatStates.status, "new"),
+    })
+    .returning({ listingId: userFlatStates.listingId });
 
-  invalidateDbCache();
-  return targetIds.length;
+  if (updatedRows.length > 0) {
+    invalidateDbCache();
+  }
+  return updatedRows.length;
 }
 
 function median(nums: number[]): number | null {
@@ -812,18 +936,46 @@ function median(nums: number[]): number | null {
   return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 }
 
-async function ensureStreetOverridesTable(db: Database) {
-  if (globalForStore.__streetOverridesReady) return;
-  await db.execute(sql`
-    CREATE TABLE IF NOT EXISTS street_overrides (
-      short_name TEXT PRIMARY KEY,
-      full_name TEXT NOT NULL,
-      tier TEXT NOT NULL,
-      is_custom BOOLEAN NOT NULL DEFAULT FALSE,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-  globalForStore.__streetOverridesReady = true;
+async function ensureStreetOverridesTable(db: Database): Promise<boolean> {
+  if (globalForStore.__streetOverridesReady) return true;
+  try {
+    await db.execute(sql`SELECT 1 FROM street_overrides LIMIT 0`);
+    globalForStore.__streetOverridesReady = true;
+    return true;
+  } catch (probeErr) {
+    const code = getPgErrorCode(probeErr);
+    if (code === "42501") {
+      return false;
+    }
+    if (code && code !== "42P01") {
+      throw probeErr;
+    }
+  }
+
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS street_overrides (
+        short_name TEXT PRIMARY KEY,
+        full_name TEXT NOT NULL,
+        tier TEXT NOT NULL,
+        is_custom BOOLEAN NOT NULL DEFAULT FALSE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    globalForStore.__streetOverridesReady = true;
+    return true;
+  } catch (ddlErr) {
+    if (getPgErrorCode(ddlErr) === "42501") {
+      try {
+        await db.execute(sql`SELECT 1 FROM street_overrides LIMIT 0`);
+        globalForStore.__streetOverridesReady = true;
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    throw ddlErr;
+  }
 }
 
 async function loadStreetOverrides(
@@ -832,7 +984,10 @@ async function loadStreetOverrides(
   if (!db) {
     return getMemoryStore().streetOverrides;
   }
-  await ensureStreetOverridesTable(db);
+  const ready = await ensureStreetOverridesTable(db);
+  if (!ready) {
+    return new Map();
+  }
   const rows = await db.select().from(streetOverrides);
   const map = new Map<string, StreetOverrideEntry>();
   for (const r of rows) {
@@ -930,6 +1085,7 @@ export async function upsertStreetOverride(params: {
   isCustom?: boolean;
 }): Promise<{ hull: [number, number][]; streets: StreetStat[] }> {
   const shortName = shortStreetName(params.shortName);
+  if (!shortName) return getStreetStats();
   const fullName = (params.fullName?.trim() || params.shortName).trim();
   const isCustom = params.isCustom ?? false;
   const db = getDb();
@@ -944,7 +1100,10 @@ export async function upsertStreetOverride(params: {
     return getStreetStats();
   }
 
-  await ensureStreetOverridesTable(db);
+  const ready = await ensureStreetOverridesTable(db);
+  if (!ready) {
+    return getStreetStats();
+  }
   await db
     .insert(streetOverrides)
     .values({
@@ -975,7 +1134,10 @@ export async function resetStreetOverrides(): Promise<{
     getMemoryStore().streetOverrides.clear();
     return getStreetStats();
   }
-  await ensureStreetOverridesTable(db);
+  const ready = await ensureStreetOverridesTable(db);
+  if (!ready) {
+    return getStreetStats();
+  }
   await db.delete(streetOverrides);
   return getStreetStats();
 }
@@ -989,8 +1151,14 @@ export type UpsertListingInput = Omit<
 
 export async function upsertListing(input: UpsertListingInput): Promise<FlatListing> {
   const db = getDb();
-  const createdAt = input.createdAt ? new Date(input.createdAt) : new Date();
-  const publishedAt = new Date(input.publishedAt);
+  const parsedCreatedAt = input.createdAt ? new Date(input.createdAt) : new Date();
+  const createdAt = Number.isNaN(parsedCreatedAt.getTime())
+    ? new Date()
+    : parsedCreatedAt;
+  const parsedPublishedAt = new Date(input.publishedAt);
+  const publishedAt = Number.isNaN(parsedPublishedAt.getTime())
+    ? new Date()
+    : parsedPublishedAt;
 
   if (!db) {
     const store = getMemoryStore();
@@ -1008,28 +1176,61 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
       ...input,
       id: existing?.id ?? input.id,
       previousPriceUah,
+      publishedAt: existing?.publishedAt ?? publishedAt.toISOString(),
       createdAt: existing?.createdAt ?? createdAt.toISOString(),
       status: existing?.status ?? "new",
       userNote: existing?.userNote ?? "",
       recheckRequested: existing?.recheckRequested ?? false,
+      recheckStatus: existing?.recheckStatus ?? "idle",
+      recheckRequestedAt: existing?.recheckRequestedAt ?? null,
     };
     if (idx >= 0) store.listings[idx] = merged;
     else store.listings.unshift(merged);
     return merged;
   }
 
-  await ensurePriceHistoryTable(db);
+  const hasPriceHistory = await ensurePriceHistoryTable(db);
+  let targetId = input.id;
 
   await db.transaction(async (tx) => {
-    const [existingRow] = await tx
-      .select({ priceUah: listings.priceUah, priceUsd: listings.priceUsd })
+    const [existingById] = await tx
+      .select({
+        id: listings.id,
+        priceUah: listings.priceUah,
+        priceUsd: listings.priceUsd,
+      })
       .from(listings)
       .where(eq(listings.id, input.id))
       .limit(1);
 
-    if (existingRow && existingRow.priceUah !== input.priceUah) {
+    const existingRow =
+      existingById ??
+      (
+        await tx
+          .select({
+            id: listings.id,
+            priceUah: listings.priceUah,
+            priceUsd: listings.priceUsd,
+          })
+          .from(listings)
+          .where(
+            and(
+              eq(listings.source, input.source),
+              eq(listings.externalId, input.externalId)
+            )
+          )
+          .limit(1)
+      )[0];
+
+    targetId = existingRow?.id ?? input.id;
+
+    if (
+      hasPriceHistory &&
+      existingRow &&
+      existingRow.priceUah !== input.priceUah
+    ) {
       await tx.insert(listingPriceHistory).values({
-        listingId: input.id,
+        listingId: targetId,
         priceUah: existingRow.priceUah,
         priceUsd: existingRow.priceUsd,
         recordedAt: new Date(),
@@ -1039,7 +1240,7 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
     await tx
       .insert(listings)
       .values({
-        id: input.id,
+        id: targetId,
         externalId: input.externalId,
         source: input.source,
         sourceLabel: input.sourceLabel,
@@ -1122,11 +1323,11 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
         },
       });
 
-    await tx.delete(listingPhotos).where(eq(listingPhotos.listingId, input.id));
+    await tx.delete(listingPhotos).where(eq(listingPhotos.listingId, targetId));
     if (input.photos.length > 0) {
       await tx.insert(listingPhotos).values(
         input.photos.map((url, idx) => ({
-          listingId: input.id,
+          listingId: targetId,
           url,
           sortOrder: idx,
         }))
@@ -1136,7 +1337,7 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
     await tx
       .insert(userFlatStates)
       .values({
-        listingId: input.id,
+        listingId: targetId,
         status: "new",
         userNote: "",
         updatedAt: new Date(),
@@ -1145,9 +1346,9 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
   });
 
   invalidateDbCache();
-  const fresh = await getFlatById(input.id);
+  const fresh = await getFlatById(targetId);
   if (!fresh) {
-    throw new Error(`Failed to reload upserted listing ${input.id}`);
+    throw new Error(`Failed to reload upserted listing ${targetId}`);
   }
   return fresh;
 }

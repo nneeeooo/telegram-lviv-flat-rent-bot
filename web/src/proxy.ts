@@ -3,20 +3,30 @@ import {
   SESSION_COOKIE_NAME,
   getPublicOrigin,
   isAuthEnforced,
+  sanitizeNextPath,
   verifySessionToken,
 } from "@/lib/auth";
 
-const PUBLIC_PREFIXES = [
+const PUBLIC_EXACT_PATHS = new Set([
   "/login",
+  "/api/ingest",
+  "/api/sync/lun",
+  "/favicon.ico",
+]);
+
+const PUBLIC_PREFIXES = [
   "/auth/",
   "/api/auth/",
-  "/api/ingest",
-  "/api/sync/",
   "/_next/",
   "/logos/",
   "/maplibre-gl-",
-  "/favicon.ico",
 ];
+
+function isPublicPath(pathname: string): boolean {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  if (PUBLIC_EXACT_PATHS.has(normalized)) return true;
+  return PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
 
 export async function proxy(request: NextRequest) {
   if (!isAuthEnforced()) {
@@ -24,7 +34,7 @@ export async function proxy(request: NextRequest) {
   }
 
   const { pathname, search } = request.nextUrl;
-  if (PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+  if (isPublicPath(pathname)) {
     return NextResponse.next();
   }
 
@@ -36,12 +46,15 @@ export async function proxy(request: NextRequest) {
   }
 
   if (pathname.startsWith("/api/")) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+    return NextResponse.json(
+      { error: "unauthorized" },
+      { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
   }
 
   const loginUrl = new URL("/login", getPublicOrigin(request));
-  const nextPath = `${pathname}${search}`;
-  if (nextPath && nextPath !== "/") {
+  const nextPath = sanitizeNextPath(`${pathname}${search}`);
+  if (nextPath !== "/") {
     loginUrl.searchParams.set("next", nextPath);
   }
   return NextResponse.redirect(loginUrl);

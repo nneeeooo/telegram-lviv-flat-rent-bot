@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isGeminiChecked } from "@/components/flats/flat-utils";
 import { parseFlatFiltersFromSearchParams } from "@/lib/filter-params";
 import { queryFlats } from "@/lib/store";
 import { shortStreetName } from "@/lib/streets";
-import type { FlatListing } from "@/types/flat";
+import { LVIV_DISTRICTS, type FlatListing } from "@/types/flat";
 
 function median(nums: number[]): number | null {
   if (nums.length === 0) return null;
@@ -100,6 +101,7 @@ export async function GET(request: NextRequest) {
       (filters.seller && filters.seller !== "any") ||
       filters.onlyDoubleBed ||
       filters.onlyBathtub ||
+      filters.onlyInZone ||
       filters.hideScam ||
       (filters.status && filters.status !== "all") ||
       filters.bounds
@@ -122,7 +124,9 @@ export async function GET(request: NextRequest) {
       return {
         source,
         count: list.length,
-        medianPriceUah: median(list.map((i) => i.priceUah)),
+        medianPriceUah: median(
+          list.map((i) => i.priceUah).filter((v) => v > 0)
+        ),
       };
     }
   );
@@ -154,7 +158,7 @@ export async function GET(request: NextRequest) {
       key: group.key,
       label: group.label,
       count: list.length,
-      medianPriceUah: median(list.map((i) => i.priceUah)),
+      medianPriceUah: median(list.map((i) => i.priceUah).filter((v) => v > 0)),
     };
   });
 
@@ -163,7 +167,7 @@ export async function GET(request: NextRequest) {
     return {
       score,
       count: list.length,
-      medianPriceUah: median(list.map((i) => i.priceUah)),
+      medianPriceUah: median(list.map((i) => i.priceUah).filter((v) => v > 0)),
     };
   });
 
@@ -174,9 +178,96 @@ export async function GET(request: NextRequest) {
     return {
       remont,
       count: list.length,
-      medianPriceUah: median(list.map((i) => i.priceUah)),
+      medianPriceUah: median(list.map((i) => i.priceUah).filter((v) => v > 0)),
     };
   });
+
+  const districtMap = new Map<string, FlatListing[]>();
+  for (const district of LVIV_DISTRICTS) {
+    districtMap.set(district, []);
+  }
+  const canonicalDistrictByLower = new Map<string, string>(
+    LVIV_DISTRICTS.map((d) => [d.toLowerCase(), d])
+  );
+  for (const item of selectionItems) {
+    const raw = item.district?.trim();
+    if (!raw) continue;
+    const canonical = canonicalDistrictByLower.get(raw.toLowerCase()) ?? raw;
+    const arr = districtMap.get(canonical);
+    if (arr) arr.push(item);
+    else districtMap.set(canonical, [item]);
+  }
+  const byDistrict = Array.from(districtMap.entries())
+    .map(([district, list]) => {
+      const perSqm = list
+        .filter((i) => i.area && i.area > 0 && i.priceUah > 0)
+        .map((i) => Math.round(i.priceUah / (i.area as number)));
+      return {
+        district,
+        count: list.length,
+        medianPriceUah: median(
+          list.map((i) => i.priceUah).filter((v) => v > 0)
+        ),
+        medianPerSqm: median(perSqm),
+        avgScore:
+          list.length > 0
+            ? Math.round(
+                (list.reduce((s, i) => s + i.score, 0) / list.length) * 10
+              ) / 10
+            : null,
+      };
+    })
+    .sort((a, b) => b.count - a.count);
+
+  const checkedCount = selectionItems.filter((i) => isGeminiChecked(i)).length;
+  const totalCount = selectionItems.length;
+  const aiCoverage = {
+    checkedCount,
+    totalCount,
+    checkedPct:
+      totalCount > 0 ? Math.round((checkedCount / totalCount) * 100) : 0,
+  };
+
+  const ownerItems = selectionItems.filter((i) => i.seller === "owner");
+  const agencyItems = selectionItems.filter((i) => i.seller === "agency");
+  const sellerComparison = {
+    ownerCount: ownerItems.length,
+    ownerMedianUah: median(
+      ownerItems.map((i) => i.priceUah).filter((v) => v > 0)
+    ),
+    agencyCount: agencyItems.length,
+    agencyMedianUah: median(
+      agencyItems.map((i) => i.priceUah).filter((v) => v > 0)
+    ),
+  };
+
+  const droppedItems = selectionItems
+    .filter(
+      (i): i is FlatListing & { previousPriceUah: number } =>
+        i.previousPriceUah != null &&
+        i.previousPriceUah > 0 &&
+        i.priceUah > 0 &&
+        i.previousPriceUah > i.priceUah
+    )
+    .map((i) => {
+      const dropUah = i.previousPriceUah - i.priceUah;
+      const dropPct = Math.round((dropUah / i.previousPriceUah) * 100);
+      return {
+        id: i.id,
+        street: i.street ? shortStreetName(i.street) : null,
+        title: i.title,
+        priceUah: i.priceUah,
+        previousPriceUah: i.previousPriceUah,
+        dropUah,
+        dropPct,
+      };
+    })
+    .sort((a, b) => b.dropUah - a.dropUah || b.dropPct - a.dropPct);
+
+  const priceDrops = {
+    count: droppedItems.length,
+    items: droppedItems.slice(0, 5),
+  };
 
   const streetMap = new Map<string, FlatListing[]>();
   for (const item of selectionItems) {
@@ -194,7 +285,9 @@ export async function GET(request: NextRequest) {
       return {
         shortName,
         count: list.length,
-        medianPriceUah: median(list.map((i) => i.priceUah)),
+        medianPriceUah: median(
+          list.map((i) => i.priceUah).filter((v) => v > 0)
+        ),
         medianPerSqm: median(perSqm),
         avgScore:
           Math.round(
@@ -235,6 +328,10 @@ export async function GET(request: NextRequest) {
     byRooms,
     byScore,
     byRemont,
+    byDistrict,
+    aiCoverage,
+    sellerComparison,
+    priceDrops,
     topStreets,
     history,
   });

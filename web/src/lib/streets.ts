@@ -3,16 +3,19 @@ import type { StreetsData } from "@/types/flat";
 
 export const STREETS_DATA: StreetsData = rawStreets as unknown as StreetsData;
 
+const LEADING_STREET_PREFIXES = new Set(["вулиця", "вул.", "вул", "площа", "пл.", "пл"]);
+const TRAILING_STREET_SUFFIXES = new Set(["вулиця", "вул.", "вул"]);
+
 export function shortStreetName(osm: string): string {
-  const words = osm.trim().split(/\s+/);
+  const words = osm.trim().split(/\s+/).filter(Boolean);
   if (words.length <= 1) return osm.trim();
-  if (words[0] === "вулиця" || words[0] === "площа") {
+  if (LEADING_STREET_PREFIXES.has(words[0].toLowerCase())) {
     return words.slice(1).join(" ");
   }
-  if (words[words.length - 1] === "вулиця") {
+  if (TRAILING_STREET_SUFFIXES.has(words[words.length - 1].toLowerCase())) {
     return words.slice(0, -1).join(" ");
   }
-  return osm.trim();
+  return words.join(" ");
 }
 
 export interface StreetEntry {

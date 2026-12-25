@@ -30,11 +30,13 @@ const LUN_DISTRICT_PAGES: { district: string; url: string }[] = [
 ];
 
 const IMAGE_BASE = "https://market-images.lunstatic.net/lun-ua/1200/1200/images/";
+const LUN_ORIGIN = "https://lun.ua";
+const LUN_FETCH_TIMEOUT_MS = 15_000;
 const USD_RATE = 41.5;
 const EUR_RATE = 45.0;
 
 interface LunCard {
-  id: number;
+  id?: number | string | null;
   urlRaw?: string | null;
   price?: number | null;
   currency?: string | null;
@@ -49,11 +51,77 @@ interface LunCard {
   text?: string | null;
   site?: { internalName?: string } | null;
   location?: number[] | null;
-  images?: Array<{ imageId?: string | number; category?: string | null }> | null;
+  images?: Array<{
+    imageId?: string | number | null;
+    url?: string | null;
+    category?: string | null;
+  }> | null;
   phones?: string[] | null;
 }
 
-function extractCardsFromHtml(html: string): LunCard[] {
+export function sanitizeHttpUrl(
+  raw: unknown,
+  relativeOrigin?: string
+): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+
+  try {
+    if (
+      relativeOrigin &&
+      trimmed.startsWith("/") &&
+      !trimmed.startsWith("//") &&
+      !trimmed.includes("\\")
+    ) {
+      const resolved = new URL(trimmed, relativeOrigin);
+      if (resolved.protocol === "http:" || resolved.protocol === "https:") {
+        return resolved.toString();
+      }
+      return null;
+    }
+
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function sanitizeLunImageUrl(img: {
+  imageId?: string | number | null;
+  url?: string | null;
+}): string | null {
+  const id = img.imageId;
+  if (typeof id === "string") {
+    const trimmed = id.trim();
+    if (!trimmed) return sanitizeHttpUrl(img.url);
+    if (/^https?:\/\//i.test(trimmed)) {
+      return sanitizeHttpUrl(trimmed);
+    }
+    if (
+      trimmed.startsWith("/") ||
+      trimmed.endsWith("/") ||
+      trimmed.includes("..") ||
+      !/^[a-zA-Z0-9_/-]+$/.test(trimmed)
+    ) {
+      return null;
+    }
+    const candidate = sanitizeHttpUrl(`${IMAGE_BASE}${trimmed}.jpg`);
+    return candidate && candidate.startsWith(IMAGE_BASE) ? candidate : null;
+  }
+
+  if (typeof id === "number" && Number.isFinite(id) && id > 0) {
+    return sanitizeHttpUrl(`${IMAGE_BASE}${Math.trunc(id)}.jpg`);
+  }
+
+  return sanitizeHttpUrl(img.url);
+}
+
+export function extractCardsFromHtml(html: string): LunCard[] {
   const pushRe = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
   const chunks: string[] = [];
   let m: RegExpExecArray | null;
@@ -185,9 +253,19 @@ function cardToUpsertInput(
   card: LunCard,
   fallbackDistrict: string
 ): UpsertListingInput | null {
-  const url = card.urlRaw ?? "https://lun.ua/rent/lviv/flats";
+  const rawId = card.id;
+  const externalId =
+    typeof rawId === "number" && Number.isFinite(rawId) && rawId > 0
+      ? String(Math.trunc(rawId))
+      : typeof rawId === "string" && rawId.trim().length > 0
+        ? rawId.trim()
+        : null;
+  if (!externalId) return null;
+
+  const url =
+    sanitizeHttpUrl(card.urlRaw, LUN_ORIGIN) ?? "https://lun.ua/rent/lviv/flats";
   const priceAmount = Math.round(card.price ?? 0);
-  if (priceAmount <= 0) return null;
+  if (!Number.isFinite(priceAmount) || priceAmount <= 0) return null;
 
   const rawCurr = (card.currency ?? "UAH").toUpperCase();
   const priceCurrency: "UAH" | "USD" | "EUR" =
@@ -206,13 +284,27 @@ function cardToUpsertInput(
   const priceUsd =
     priceCurrency === "USD" ? priceAmount : Math.round(priceUah / USD_RATE);
 
-  const lon =
+  const rawLon =
     Array.isArray(card.location) && card.location.length >= 2
       ? card.location[0]
       : null;
-  const lat =
+  const rawLat =
     Array.isArray(card.location) && card.location.length >= 2
       ? card.location[1]
+      : null;
+  const lon =
+    typeof rawLon === "number" &&
+    Number.isFinite(rawLon) &&
+    rawLon >= -180 &&
+    rawLon <= 180
+      ? rawLon
+      : null;
+  const lat =
+    typeof rawLat === "number" &&
+    Number.isFinite(rawLat) &&
+    rawLat >= -90 &&
+    rawLat <= 90
+      ? rawLat
       : null;
   const geo = card.geo ?? "";
   const header = card.header ?? "";
@@ -235,18 +327,13 @@ function cardToUpsertInput(
     url.includes("rieltor.ua");
 
   const rawImages = (card.images ?? []).slice(0, 10);
-  const photos = rawImages
-    .map((img) => {
-      const id = img.imageId;
-      if (typeof id === "string" && id.length > 0) {
-        return `${IMAGE_BASE}${id}.jpg`;
-      }
-      if (typeof id === "number" && Number.isFinite(id) && id > 0) {
-        return `${IMAGE_BASE}${id}.jpg`;
-      }
-      return null;
-    })
-    .filter((u): u is string => Boolean(u));
+  const photos = Array.from(
+    new Set(
+      rawImages
+        .map((img) => sanitizeLunImageUrl(img))
+        .filter((u): u is string => Boolean(u))
+    )
+  );
 
   const categories = new Set(
     rawImages.map((img) => (img.category ?? "").toLowerCase())
@@ -263,8 +350,8 @@ function cardToUpsertInput(
   if (seller === "unknown") missingFields.push("seller");
 
   return {
-    id: `lun-${card.id}`,
-    externalId: String(card.id),
+    id: `lun-${externalId}`,
+    externalId,
     source: isDomria ? "domria" : isOlx ? "olx" : "lun",
     sourceLabel: isDomria
       ? "DOM.RIA"
@@ -317,7 +404,9 @@ function cardToUpsertInput(
 export async function syncLunListings(): Promise<{
   fetched: number;
   synced: number;
+  errors?: string[];
 }> {
+  const errors: string[] = [];
   const pageResults = await Promise.all(
     LUN_DISTRICT_PAGES.map(async ({ district, url }) => {
       try {
@@ -327,33 +416,49 @@ export async function syncLunListings(): Promise<{
             Accept: "text/html,application/xhtml+xml",
           },
           cache: "no-store",
+          signal: AbortSignal.timeout(LUN_FETCH_TIMEOUT_MS),
         });
-        if (!res.ok) return [] as UpsertListingInput[];
+        if (!res.ok) {
+          errors.push(`${district}: HTTP ${res.status}`);
+          return [] as UpsertListingInput[];
+        }
         const html = await res.text();
         return extractCardsFromHtml(html)
           .slice(0, 15)
           .map((c) => cardToUpsertInput(c, district))
           .filter((x): x is UpsertListingInput => Boolean(x));
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`${district}: ${msg}`);
         return [] as UpsertListingInput[];
       }
     })
   );
 
-  const deduped = new Map<number | string, UpsertListingInput>();
+  const deduped = new Map<string, UpsertListingInput>();
+  const seenSourceKeys = new Set<string>();
   for (const list of pageResults) {
     for (const item of list) {
-      if (!deduped.has(item.id)) {
+      const sourceKey = `${item.source}:${item.externalId}`;
+      if (!deduped.has(item.id) && !seenSourceKeys.has(sourceKey)) {
         deduped.set(item.id, item);
+        seenSourceKeys.add(sourceKey);
       }
     }
   }
 
   let synced = 0;
   for (const input of deduped.values()) {
-    await upsertListing(input);
-    synced++;
+    try {
+      await upsertListing(input);
+      synced++;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push(`upsert ${input.id}: ${msg}`);
+    }
   }
 
-  return { fetched: deduped.size, synced };
+  return errors.length > 0
+    ? { fetched: deduped.size, synced, errors }
+    : { fetched: deduped.size, synced };
 }

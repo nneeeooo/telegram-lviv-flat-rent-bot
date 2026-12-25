@@ -26,5 +26,8 @@ export async function POST(request: NextRequest) {
   }
 
   const updated = await markQueueSeen(parsed.data.ids);
-  return NextResponse.json({ ok: true, updated });
+  return NextResponse.json(
+    { ok: true, updated },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
