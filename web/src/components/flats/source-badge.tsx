@@ -38,6 +38,9 @@ export function SourceLogo({
   );
 }
 
+const BADGE_BASE_CLASS =
+  "inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-md border border-border/70 bg-card/95 px-2 text-[11px] font-semibold leading-none tracking-[-0.01em] shadow-2xs backdrop-blur-xs select-none dark:bg-card/90";
+
 export function SourceBadge({
   source,
   sourceLabel,
@@ -49,12 +52,7 @@ export function SourceBadge({
 }) {
   if (source === "olx") {
     return (
-      <span
-        className={cn(
-          "inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white/95 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-900 shadow-xs dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-100",
-          className
-        )}
-      >
+      <span className={cn(BADGE_BASE_CLASS, "text-foreground", className)}>
         <SourceLogo source="olx" className="h-3.5 w-3.5" />
         <span>OLX</span>
       </span>
@@ -62,18 +60,19 @@ export function SourceBadge({
   }
 
   if (source === "lun") {
-    const isRieltor = sourceLabel?.toLowerCase().includes("rieltor");
+    const isRieltor = Boolean(sourceLabel?.toLowerCase().includes("rieltor"));
     return (
-      <span
-        className={cn(
-          "inline-flex items-center gap-1.5 rounded-md border border-orange-200 bg-white/95 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-900 shadow-xs dark:border-orange-900/50 dark:bg-zinc-900/95 dark:text-zinc-100",
-          className
-        )}
-      >
-        <SourceLogo source="lun" className="h-3.5 w-3.5" />
-        {isRieltor && (
-          <SourceLogo source="lun" sourceLabel="rieltor" className="h-3.5 w-3.5" />
-        )}
+      <span className={cn(BADGE_BASE_CLASS, "text-foreground", className)}>
+        <span className="inline-flex items-center gap-1">
+          <SourceLogo source="lun" className="h-3.5 w-3.5" />
+          {isRieltor && (
+            <SourceLogo
+              source="lun"
+              sourceLabel="rieltor"
+              className="h-3.5 w-3.5"
+            />
+          )}
+        </span>
         <span>ЛУН{isRieltor ? " · Rieltor" : ""}</span>
       </span>
     );
@@ -83,7 +82,8 @@ export function SourceBadge({
     return (
       <span
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white/95 px-1.5 py-0.5 text-[11px] font-semibold text-[#1E60D5] shadow-xs dark:border-blue-900/50 dark:bg-zinc-900/95 dark:text-blue-400",
+          BADGE_BASE_CLASS,
+          "text-blue-700 dark:text-blue-300",
           className
         )}
       >
@@ -96,7 +96,8 @@ export function SourceBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-white/95 px-1.5 py-0.5 text-[11px] font-semibold text-sky-700 shadow-xs dark:border-sky-900/50 dark:bg-zinc-900/95 dark:text-sky-300",
+        BADGE_BASE_CLASS,
+        "text-sky-700 dark:text-sky-300",
         className
       )}
     >

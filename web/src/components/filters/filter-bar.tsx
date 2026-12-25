@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   BarChart3Icon,
@@ -57,6 +57,7 @@ import {
   type FlatStatus,
   type Heating,
   type Remont,
+  type Seller,
   type StreetStat,
 } from "@/types/flat";
 
@@ -92,6 +93,12 @@ const REMONT_OPTIONS: { value: Remont; label: string }[] = [
   { value: "vsratyi", label: "Всратий" },
 ];
 
+const SELLER_OPTIONS: { value: Seller | "any"; label: string }[] = [
+  { value: "any", label: "Будь-хто" },
+  { value: "owner", label: "Власник" },
+  { value: "agency", label: "Ріелтор" },
+];
+
 const HEATING_OPTIONS: { value: Heating | "any"; label: string }[] = [
   { value: "any", label: "Будь-яке" },
   { value: "individual", label: "Індивідуальне" },
@@ -118,9 +125,9 @@ const SORT_OPTIONS: {
 ];
 
 const UAH_PRESETS = [
-  { label: "до 15к", max: 15000 },
-  { label: "до 20к", max: 20000 },
-  { label: "до 25к", max: 25000 },
+  { label: "до 15 000 ₴", max: 15000 },
+  { label: "до 20 000 ₴", max: 20000 },
+  { label: "до 25 000 ₴", max: 25000 },
 ];
 
 const USD_PRESETS = [
@@ -136,11 +143,98 @@ function toggleInArray<T>(list: T[] | undefined, item: T): T[] {
     : [...current, item];
 }
 
+function formatNumber(value: number): string {
+  return Math.round(value)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}
+
+function formatPriceRange(
+  minPrice: number | undefined,
+  maxPrice: number | undefined,
+  currency: "UAH" | "USD",
+  emptyLabel: string
+): string {
+  const hasMin = minPrice != null && Number.isFinite(minPrice);
+  const hasMax = maxPrice != null && Number.isFinite(maxPrice);
+
+  if (!hasMin && !hasMax) return emptyLabel;
+
+  if (currency === "USD") {
+    if (hasMin && hasMax) {
+      return `$${formatNumber(minPrice)}–$${formatNumber(maxPrice)}`;
+    }
+    if (hasMin) return `від $${formatNumber(minPrice)}`;
+    return `до $${formatNumber(maxPrice!)}`;
+  }
+
+  if (hasMin && hasMax) {
+    return `${formatNumber(minPrice)}–${formatNumber(maxPrice)} ₴`;
+  }
+  if (hasMin) return `від ${formatNumber(minPrice)} ₴`;
+  return `до ${formatNumber(maxPrice!)} ₴`;
+}
+
+function pluralizeUk(
+  count: number,
+  [one, few, many]: [string, string, string]
+): string {
+  const abs = Math.abs(Math.trunc(count));
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 14) return many;
+  if (mod10 === 1) return one;
+  if (mod10 >= 2 && mod10 <= 4) return few;
+  return many;
+}
+
+function formatFlatsCount(count: number): string {
+  return `${formatNumber(count)} ${pluralizeUk(count, [
+    "квартира",
+    "квартири",
+    "квартир",
+  ])}`;
+}
+
+function formatFlatsCountAccusative(count: number): string {
+  return `${formatNumber(count)} ${pluralizeUk(count, [
+    "квартиру",
+    "квартири",
+    "квартир",
+  ])}`;
+}
+
+function formatActiveFiltersCount(count: number): string {
+  return `${count} ${pluralizeUk(count, [
+    "активний фільтр",
+    "активні фільтри",
+    "активних фільтрів",
+  ])}`;
+}
+
+function parsePositivePriceInput(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  return Math.round(num);
+}
+
+function sortStreetsByActivity(items: StreetStat[]): StreetStat[] {
+  return [...items].sort((a, b) => {
+    const aActive = a.count > 0 ? 1 : 0;
+    const bActive = b.count > 0 ? 1 : 0;
+    if (aActive !== bActive) return bActive - aActive;
+    if (b.count !== a.count) return b.count - a.count;
+    return a.shortName.localeCompare(b.shortName, "uk");
+  });
+}
+
 const ACTIVE_PILL =
   "border-foreground/30 bg-foreground/8 text-foreground hover:bg-foreground/12";
 
 const QUICK_PILL_BASE =
-  "inline-flex h-7 cursor-pointer items-center rounded-full px-2.5 text-[11px] font-medium transition-colors";
+  "inline-flex h-7 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium transition-colors";
 const QUICK_PILL_INACTIVE =
   "bg-muted/75 text-muted-foreground hover:bg-muted hover:text-foreground";
 const QUICK_PILL_ACTIVE =
@@ -160,6 +254,9 @@ export function FilterBar({
   const [streetsOpen, setStreetsOpen] = useState(false);
   const [priceOpen, setPriceOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
   const [searchDraft, setSearchDraft] = useState<{
     synced: string;
     value: string;
@@ -170,6 +267,7 @@ export function FilterBar({
       ? searchDraft.value
       : (filters.q ?? "");
 
+  // Debounced search commit
   useEffect(() => {
     const trimmed = searchValue.trim();
     const current = (filters.q ?? "").trim();
@@ -180,7 +278,54 @@ export function FilterBar({
     return () => clearTimeout(t);
   }, [searchValue, filters.q, setFilters]);
 
-  const sourceStreets = useMemo(
+  // Global "/" shortcut to focus search when not typing in an editable control
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key !== "/" ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.defaultPrevented
+      ) {
+        return;
+      }
+      if (sheetOpen || districtsOpen || streetsOpen || priceOpen) return;
+
+      const target = e.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          target.isContentEditable ||
+          target.closest('[role="dialog"]') !== null
+        ) {
+          return;
+        }
+        const role = target.getAttribute("role");
+        if (
+          role === "textbox" ||
+          role === "combobox" ||
+          role === "searchbox"
+        ) {
+          return;
+        }
+      }
+
+      const input = searchInputRef.current;
+      if (!input) return;
+      e.preventDefault();
+      input.focus();
+      input.select();
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [sheetOpen, districtsOpen, streetsOpen, priceOpen]);
+
+  const sourceStreets = useMemo<StreetStat[]>(
     () =>
       liveStreets && liveStreets.length > 0
         ? liveStreets
@@ -189,17 +334,34 @@ export function FilterBar({
             shortName: s.shortName,
             tier: s.tier,
             count: 0,
+            medianPriceUah: null,
+            avgScore: null,
           })),
     [liveStreets]
   );
 
   const listedStreets = useMemo(
-    () => sourceStreets.filter((s) => s.tier === "listed"),
+    () =>
+      sortStreetsByActivity(sourceStreets.filter((s) => s.tier === "listed")),
     [sourceStreets]
   );
   const adjacentStreets = useMemo(
-    () => sourceStreets.filter((s) => s.tier === "adjacent"),
+    () =>
+      sortStreetsByActivity(sourceStreets.filter((s) => s.tier === "adjacent")),
     [sourceStreets]
+  );
+
+  const listedActiveCount = useMemo(
+    () => listedStreets.filter((s) => s.count > 0).length,
+    [listedStreets]
+  );
+  const adjacentActiveCount = useMemo(
+    () => adjacentStreets.filter((s) => s.count > 0).length,
+    [adjacentStreets]
+  );
+  const listedShortNames = useMemo(
+    () => listedStreets.map((s) => s.shortName),
+    [listedStreets]
   );
 
   const selectedDistricts = useMemo(
@@ -207,28 +369,167 @@ export function FilterBar({
     [filters.districts]
   );
   const selectedStreets = useMemo(
-    () => (filters.streets ?? []).map((s) => shortStreetName(s)),
+    () =>
+      Array.from(
+        new Set((filters.streets ?? []).map((s) => shortStreetName(s)))
+      ).filter(Boolean),
     [filters.streets]
   );
+  const allListedSelected = useMemo(() => {
+    if (listedShortNames.length === 0) return false;
+    if (selectedStreets.length !== listedShortNames.length) return false;
+    const selectedSet = new Set(selectedStreets);
+    return listedShortNames.every((name) => selectedSet.has(name));
+  }, [listedShortNames, selectedStreets]);
+
   const selectedRooms = useMemo(() => filters.rooms ?? [], [filters.rooms]);
   const currency = filters.currency ?? "UAH";
   const sliderMax = currency === "USD" ? 1000 : 40000;
   const sliderStep = currency === "USD" ? 25 : 500;
 
+  // Price input & slider synced drafts (no setState inside useEffect)
+  const syncedPriceKey = `${currency}:${filters.minPrice ?? ""}:${filters.maxPrice ?? ""}`;
+  const [priceDraft, setPriceDraft] = useState<{
+    synced: string;
+    min: string;
+    max: string;
+  }>({
+    synced: syncedPriceKey,
+    min: filters.minPrice != null ? String(filters.minPrice) : "",
+    max: filters.maxPrice != null ? String(filters.maxPrice) : "",
+  });
+  const [sliderDraft, setSliderDraft] = useState<{
+    synced: string;
+    range: [number, number];
+  } | null>(null);
+
+  const minInputValue =
+    priceDraft.synced === syncedPriceKey
+      ? priceDraft.min
+      : filters.minPrice != null
+        ? String(filters.minPrice)
+        : "";
+  const maxInputValue =
+    priceDraft.synced === syncedPriceKey
+      ? priceDraft.max
+      : filters.maxPrice != null
+        ? String(filters.maxPrice)
+        : "";
+
+  const parsedMinDraft = parsePositivePriceInput(minInputValue);
+  const parsedMaxDraft = parsePositivePriceInput(maxInputValue);
+  const isDraftInverted =
+    parsedMinDraft !== undefined &&
+    parsedMaxDraft !== undefined &&
+    parsedMinDraft > parsedMaxDraft;
+
+  const commitPriceDraft = useCallback(
+    (minStr: string, maxStr: string) => {
+      const pMin = parsePositivePriceInput(minStr);
+      const pMax = parsePositivePriceInput(maxStr);
+      let nextMin = pMin;
+      let nextMax = pMax;
+      if (nextMin !== undefined && nextMax !== undefined && nextMin > nextMax) {
+        [nextMin, nextMax] = [nextMax, nextMin];
+      }
+
+      setSliderDraft(null);
+      setPriceDraft({
+        synced: `${currency}:${nextMin ?? ""}:${nextMax ?? ""}`,
+        min: nextMin != null ? String(nextMin) : "",
+        max: nextMax != null ? String(nextMax) : "",
+      });
+
+      if (nextMin !== filters.minPrice || nextMax !== filters.maxPrice) {
+        setFilters({ minPrice: nextMin, maxPrice: nextMax });
+      }
+    },
+    [currency, filters.minPrice, filters.maxPrice, setFilters]
+  );
+
+  // Debounce valid non-inverted numeric price input changes while popover is open
+  useEffect(() => {
+    if (!priceOpen) return;
+    if (priceDraft.synced !== syncedPriceKey) return;
+    if (isDraftInverted) return;
+    if (
+      parsedMinDraft === filters.minPrice &&
+      parsedMaxDraft === filters.maxPrice
+    ) {
+      return;
+    }
+    const t = setTimeout(() => {
+      setFilters({ minPrice: parsedMinDraft, maxPrice: parsedMaxDraft });
+    }, 300);
+    return () => clearTimeout(t);
+  }, [
+    priceOpen,
+    priceDraft.synced,
+    syncedPriceKey,
+    isDraftInverted,
+    parsedMinDraft,
+    parsedMaxDraft,
+    filters.minPrice,
+    filters.maxPrice,
+    setFilters,
+  ]);
+
+  const clampedSliderMin = Math.min(Math.max(filters.minPrice ?? 0, 0), sliderMax);
+  const clampedSliderMax = Math.min(
+    Math.max(filters.maxPrice ?? sliderMax, clampedSliderMin),
+    sliderMax
+  );
+  const activeSliderRange: [number, number] =
+    sliderDraft && sliderDraft.synced === syncedPriceKey
+      ? sliderDraft.range
+      : [clampedSliderMin, clampedSliderMax];
+
   const priceLabel = useMemo(() => {
-    const { minPrice, maxPrice } = filters;
     const unit = currency === "USD" ? "$" : "₴";
-    if (minPrice != null && maxPrice != null) {
-      return `${minPrice}–${maxPrice} ${unit}`;
+    return formatPriceRange(
+      filters.minPrice,
+      filters.maxPrice,
+      currency,
+      `Ціна (${unit})`
+    );
+  }, [filters.minPrice, filters.maxPrice, currency]);
+
+  const popoverPricePreview = useMemo(() => {
+    if (sliderDraft && sliderDraft.synced === syncedPriceKey) {
+      const [lo, hi] = sliderDraft.range;
+      return formatPriceRange(
+        lo > 0 ? lo : undefined,
+        hi < sliderMax ? hi : undefined,
+        currency,
+        "Будь-яка ціна"
+      );
     }
-    if (minPrice != null) {
-      return `від ${minPrice} ${unit}`;
+    if (priceDraft.synced === syncedPriceKey && !isDraftInverted) {
+      return formatPriceRange(
+        parsedMinDraft,
+        parsedMaxDraft,
+        currency,
+        "Будь-яка ціна"
+      );
     }
-    if (maxPrice != null) {
-      return `до ${maxPrice} ${unit}`;
-    }
-    return `Ціна (${unit})`;
-  }, [filters, currency]);
+    return formatPriceRange(
+      filters.minPrice,
+      filters.maxPrice,
+      currency,
+      "Будь-яка ціна"
+    );
+  }, [
+    sliderDraft,
+    syncedPriceKey,
+    sliderMax,
+    currency,
+    priceDraft.synced,
+    isDraftInverted,
+    parsedMinDraft,
+    parsedMaxDraft,
+    filters.minPrice,
+    filters.maxPrice,
+  ]);
 
   const hasPriceFilter = filters.minPrice != null || filters.maxPrice != null;
 
@@ -246,15 +547,40 @@ export function FilterBar({
       });
     }
 
-    for (const st of selectedStreets) {
+    if (allListedSelected) {
       chips.push({
-        key: `street-${st}`,
-        label: `вул. ${st}`,
-        onRemove: () =>
-          setFilters({
-            streets: selectedStreets.filter((s) => s !== st),
-          }),
+        key: "streets-all-listed",
+        label: `Основні вулиці (${listedShortNames.length})`,
+        onRemove: () => setFilters({ streets: [] }),
       });
+    } else if (selectedStreets.length > 3) {
+      const visible = selectedStreets.slice(0, 2);
+      for (const st of visible) {
+        chips.push({
+          key: `street-${st}`,
+          label: `вул. ${st}`,
+          onRemove: () =>
+            setFilters({
+              streets: selectedStreets.filter((s) => s !== st),
+            }),
+        });
+      }
+      chips.push({
+        key: "streets-more",
+        label: `ще ${selectedStreets.length - 2} вул.`,
+        onRemove: () => setFilters({ streets: visible }),
+      });
+    } else {
+      for (const st of selectedStreets) {
+        chips.push({
+          key: `street-${st}`,
+          label: `вул. ${st}`,
+          onRemove: () =>
+            setFilters({
+              streets: selectedStreets.filter((s) => s !== st),
+            }),
+        });
+      }
     }
 
     if (hasPriceFilter) {
@@ -280,6 +606,20 @@ export function FilterBar({
         key: "minScore",
         label: `AI ${filters.minScore}+`,
         onRemove: () => setFilters({ minScore: undefined }),
+      });
+    }
+
+    if (filters.seller === "agency") {
+      chips.push({
+        key: "seller-agency",
+        label: "Ріелтор",
+        onRemove: () => setFilters({ seller: "any" }),
+      });
+    } else if (filters.seller === "unknown") {
+      chips.push({
+        key: "seller-unknown",
+        label: "Продавець не вказано",
+        onRemove: () => setFilters({ seller: "any" }),
       });
     }
 
@@ -316,6 +656,14 @@ export function FilterBar({
       });
     }
 
+    if (filters.hideHidden === false) {
+      chips.push({
+        key: "show-hidden",
+        label: "З прихованими",
+        onRemove: () => setFilters({ hideHidden: true }),
+      });
+    }
+
     if (filters.status && filters.status !== "all") {
       const opt = STATUS_OPTIONS.find((o) => o.value === filters.status);
       chips.push({
@@ -336,6 +684,8 @@ export function FilterBar({
     return chips;
   }, [
     selectedDistricts,
+    allListedSelected,
+    listedShortNames.length,
     selectedStreets,
     hasPriceFilter,
     priceLabel,
@@ -346,22 +696,50 @@ export function FilterBar({
 
   const pricePresets = currency === "USD" ? USD_PRESETS : UAH_PRESETS;
 
+  const handlePriceOpenChange = (open: boolean) => {
+    if (!open && priceDraft.synced === syncedPriceKey) {
+      commitPriceDraft(priceDraft.min, priceDraft.max);
+    }
+    setPriceOpen(open);
+  };
+
+  const handleResetAll = useCallback(() => {
+    setSearchDraft({ synced: "", value: "" });
+    setSliderDraft(null);
+    setPriceDraft({ synced: "UAH::", min: "", max: "" });
+    resetFilters();
+  }, [resetFilters]);
+
   return (
     <div className="space-y-2">
       {/* Primary Bar: 5 core controls + Sort & All Filters */}
       <div className="flex flex-wrap items-center gap-2">
-        {/* 1. Debounced Search */}
-        <div className="relative min-w-[180px] flex-1 sm:max-w-[240px]">
+        {/* 1. Debounced Search with "/" shortcut */}
+        <div className="group relative min-w-[180px] flex-1 sm:max-w-[240px]">
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
+            ref={searchInputRef}
             value={searchValue}
             onChange={(e) =>
               setSearchDraft({ synced: filters.q ?? "", value: e.target.value })
             }
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.currentTarget.blur();
+              } else if (e.key === "Enter") {
+                const trimmed = searchValue.trim();
+                if (trimmed !== (filters.q ?? "").trim()) {
+                  setFilters({ q: trimmed || undefined });
+                }
+              }
+            }}
             placeholder="Вулиця, ЖК, ключове слово..."
-            className="h-8 rounded-lg border-border/70 bg-muted/45 pr-7 pl-8 text-xs focus-visible:bg-card sm:text-sm"
+            aria-label="Пошук за вулицею, ЖК або ключовим словом"
+            aria-keyshortcuts="/"
+            className="h-8 rounded-lg border-border/70 bg-muted/45 pr-8 pl-8 text-xs focus-visible:bg-card sm:text-sm"
           />
-          {searchValue && (
+          {searchValue ? (
             <button
               type="button"
               onClick={() => {
@@ -373,6 +751,13 @@ export function FilterBar({
             >
               <XIcon className="size-3.5" />
             </button>
+          ) : (
+            <kbd
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 right-2 inline-flex -translate-y-1/2 items-center justify-center rounded border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-muted-foreground/80 transition-opacity group-focus-within:opacity-0"
+            >
+              /
+            </kbd>
           )}
         </div>
 
@@ -453,9 +838,11 @@ export function FilterBar({
           >
             <MapPinIcon className="size-3.5" />
             <span>
-              {selectedStreets.length === 1
-                ? selectedStreets[0]
-                : "Вулиці"}
+              {allListedSelected
+                ? "Основні вулиці"
+                : selectedStreets.length === 1
+                  ? selectedStreets[0]
+                  : "Вулиці"}
             </span>
             {selectedStreets.length > 1 && (
               <Badge variant="default" className="h-4 px-1.5 text-[10px]">
@@ -464,9 +851,38 @@ export function FilterBar({
             )}
             <ChevronDownIcon className="size-3.5 opacity-60" />
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-80 p-0">
-            {selectedStreets.length > 0 && (
-              <div className="flex flex-wrap gap-1 border-b bg-muted/30 p-2">
+          <PopoverContent align="start" className="w-80 gap-0 p-0">
+            <div className="flex items-center justify-between gap-1.5 border-b bg-muted/25 px-2.5 py-2">
+              <Button
+                type="button"
+                variant={allListedSelected ? "default" : "outline"}
+                size="xs"
+                className="h-6 text-[11px]"
+                onClick={() =>
+                  setFilters({
+                    streets: allListedSelected ? [] : listedShortNames,
+                  })
+                }
+              >
+                Лише основні вулиці
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={selectedStreets.length === 0}
+                className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                onClick={() => setFilters({ streets: [] })}
+              >
+                Очистити
+                {selectedStreets.length > 0
+                  ? ` (${selectedStreets.length})`
+                  : ""}
+              </Button>
+            </div>
+
+            {selectedStreets.length > 0 && !allListedSelected && (
+              <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto border-b bg-muted/30 p-2">
                 {selectedStreets.map((st) => (
                   <Badge
                     key={st}
@@ -482,6 +898,7 @@ export function FilterBar({
                         })
                       }
                       className="rounded-full p-0.5 hover:bg-muted-foreground/20"
+                      aria-label={`Видалити вулицю ${st}`}
                     >
                       <XIcon className="size-2.5" />
                     </button>
@@ -489,11 +906,18 @@ export function FilterBar({
                 ))}
               </div>
             )}
+
             <Command>
               <CommandInput placeholder="Пошук вулиці..." />
               <CommandList>
                 <CommandEmpty>Вулиць не знайдено.</CommandEmpty>
-                <CommandGroup heading="Основний список">
+                <CommandGroup
+                  heading={
+                    listedActiveCount > 0
+                      ? `Основний список (${listedActiveCount} з ${listedStreets.length})`
+                      : "Основний список"
+                  }
+                >
                   {listedStreets.map((street) => {
                     const checked = selectedStreets.includes(street.shortName);
                     return (
@@ -509,19 +933,39 @@ export function FilterBar({
                             ),
                           })
                         }
-                        className="flex items-center justify-between"
+                        className="gap-2"
                       >
-                        <span className="truncate">{street.shortName}</span>
-                        {street.count > 0 && (
-                          <span className="ml-2 text-[11px] text-muted-foreground">
-                            {street.count}
-                          </span>
-                        )}
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate",
+                            street.count === 0 &&
+                              !checked &&
+                              "text-muted-foreground"
+                          )}
+                        >
+                          {street.shortName}
+                        </span>
+                        <span
+                          className={cn(
+                            "min-w-[2ch] shrink-0 text-right text-[11px] tabular-nums",
+                            street.count > 0
+                              ? "rounded bg-muted px-1.5 py-0.5 font-medium text-foreground"
+                              : "px-1.5 text-muted-foreground/45"
+                          )}
+                        >
+                          {street.count}
+                        </span>
                       </CommandItem>
                     );
                   })}
                 </CommandGroup>
-                <CommandGroup heading="Прилеглі">
+                <CommandGroup
+                  heading={
+                    adjacentActiveCount > 0
+                      ? `Прилеглі (${adjacentActiveCount} з ${adjacentStreets.length})`
+                      : "Прилеглі"
+                  }
+                >
                   {adjacentStreets.map((street) => {
                     const checked = selectedStreets.includes(street.shortName);
                     return (
@@ -537,37 +981,39 @@ export function FilterBar({
                             ),
                           })
                         }
-                        className="flex items-center justify-between"
+                        className="gap-2"
                       >
-                        <span className="truncate">{street.shortName}</span>
-                        {street.count > 0 && (
-                          <span className="ml-2 text-[11px] text-muted-foreground">
-                            {street.count}
-                          </span>
-                        )}
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate",
+                            street.count === 0 &&
+                              !checked &&
+                              "text-muted-foreground"
+                          )}
+                        >
+                          {street.shortName}
+                        </span>
+                        <span
+                          className={cn(
+                            "min-w-[2ch] shrink-0 text-right text-[11px] tabular-nums",
+                            street.count > 0
+                              ? "rounded bg-muted px-1.5 py-0.5 font-medium text-foreground"
+                              : "px-1.5 text-muted-foreground/45"
+                          )}
+                        >
+                          {street.count}
+                        </span>
                       </CommandItem>
                     );
                   })}
                 </CommandGroup>
               </CommandList>
             </Command>
-            {selectedStreets.length > 0 && (
-              <div className="border-t p-1.5">
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="w-full justify-center"
-                  onClick={() => setFilters({ streets: [] })}
-                >
-                  Очистити вулиці ({selectedStreets.length})
-                </Button>
-              </div>
-            )}
           </PopoverContent>
         </Popover>
 
-        {/* 3. Price Popover with Dual-Thumb Slider */}
-        <Popover open={priceOpen} onOpenChange={setPriceOpen}>
+        {/* 4. Price Popover with Dual-Thumb Slider */}
+        <Popover open={priceOpen} onOpenChange={handlePriceOpenChange}>
           <PopoverTrigger
             render={
               <Button
@@ -577,28 +1023,35 @@ export function FilterBar({
               />
             }
           >
-            <span>{priceLabel}</span>
+            <span className="whitespace-nowrap tabular-nums">{priceLabel}</span>
             <ChevronDownIcon className="size-3.5 opacity-60" />
           </PopoverTrigger>
           <PopoverContent align="start" className="w-80 space-y-3 p-3.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-muted-foreground">
-                Діапазон ціни
-              </span>
-              <div className="inline-flex rounded-md border p-0.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <span className="block text-xs font-medium text-muted-foreground">
+                  Діапазон ціни
+                </span>
+                <span className="block text-sm font-semibold tabular-nums text-foreground">
+                  {popoverPricePreview}
+                </span>
+              </div>
+              <div className="inline-flex shrink-0 rounded-md border p-0.5">
                 {(["UAH", "USD"] as const).map((curr) => (
                   <Button
                     key={curr}
                     type="button"
                     size="xs"
                     variant={currency === curr ? "default" : "ghost"}
-                    onClick={() =>
+                    onClick={() => {
+                      setSliderDraft(null);
+                      setPriceDraft({ synced: `${curr}::`, min: "", max: "" });
                       setFilters({
                         currency: curr,
                         minPrice: undefined,
                         maxPrice: undefined,
-                      })
-                    }
+                      });
+                    }}
                     className="h-6 px-2.5 text-xs"
                   >
                     {curr === "UAH" ? "₴ UAH" : "$ USD"}
@@ -611,56 +1064,115 @@ export function FilterBar({
               min={0}
               max={sliderMax}
               step={sliderStep}
-              value={[
-                filters.minPrice ?? 0,
-                Math.min(filters.maxPrice ?? sliderMax, sliderMax),
-              ]}
+              value={activeSliderRange}
               onValueChange={(val) => {
                 const arr = Array.isArray(val) ? val : [val];
-                const min = arr[0] ?? 0;
-                const max = arr[1] ?? sliderMax;
-                setFilters({
-                  minPrice: min > 0 ? min : undefined,
-                  maxPrice: max < sliderMax ? max : undefined,
+                const rawA = arr[0] ?? 0;
+                const rawB = arr[1] ?? sliderMax;
+                const lo = Math.min(rawA, rawB);
+                const hi = Math.max(rawA, rawB);
+                setSliderDraft({ synced: syncedPriceKey, range: [lo, hi] });
+                setPriceDraft({
+                  synced: syncedPriceKey,
+                  min: lo > 0 ? String(lo) : "",
+                  max: hi < sliderMax ? String(hi) : "",
                 });
+              }}
+              onValueCommitted={(val) => {
+                const arr = Array.isArray(val) ? val : [val];
+                const rawA = arr[0] ?? 0;
+                const rawB = arr[1] ?? sliderMax;
+                const lo = Math.min(rawA, rawB);
+                const hi = Math.max(rawA, rawB);
+                const nextMin = lo > 0 ? lo : undefined;
+                const nextMax = hi < sliderMax ? hi : undefined;
+                setSliderDraft(null);
+                setPriceDraft({
+                  synced: `${currency}:${nextMin ?? ""}:${nextMax ?? ""}`,
+                  min: nextMin != null ? String(nextMin) : "",
+                  max: nextMax != null ? String(nextMax) : "",
+                });
+                setFilters({ minPrice: nextMin, maxPrice: nextMax });
               }}
             />
 
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <label className="text-[11px] text-muted-foreground">Від</label>
-                <Input
-                  type="number"
-                  min={0}
-                  placeholder="0"
-                  value={filters.minPrice ?? ""}
-                  onChange={(e) =>
-                    setFilters({
-                      minPrice: e.target.value
-                        ? Number(e.target.value)
-                        : undefined,
-                    })
-                  }
-                  className="h-8 text-xs"
-                />
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="filter-price-min"
+                    className="text-[11px] text-muted-foreground"
+                  >
+                    Від ({currency === "USD" ? "$" : "₴"})
+                  </label>
+                  <Input
+                    id="filter-price-min"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    placeholder="0"
+                    value={minInputValue}
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/-/g, "");
+                      setSliderDraft(null);
+                      setPriceDraft({
+                        synced: syncedPriceKey,
+                        min: raw,
+                        max: maxInputValue,
+                      });
+                    }}
+                    onBlur={() =>
+                      commitPriceDraft(minInputValue, maxInputValue)
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        commitPriceDraft(minInputValue, maxInputValue);
+                      }
+                    }}
+                    className="h-8 text-xs tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="filter-price-max"
+                    className="text-[11px] text-muted-foreground"
+                  >
+                    До ({currency === "USD" ? "$" : "₴"})
+                  </label>
+                  <Input
+                    id="filter-price-max"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    placeholder={formatNumber(sliderMax)}
+                    value={maxInputValue}
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/-/g, "");
+                      setSliderDraft(null);
+                      setPriceDraft({
+                        synced: syncedPriceKey,
+                        min: minInputValue,
+                        max: raw,
+                      });
+                    }}
+                    onBlur={() =>
+                      commitPriceDraft(minInputValue, maxInputValue)
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        commitPriceDraft(minInputValue, maxInputValue);
+                      }
+                    }}
+                    className="h-8 text-xs tabular-nums"
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-[11px] text-muted-foreground">До</label>
-                <Input
-                  type="number"
-                  min={0}
-                  placeholder={String(sliderMax)}
-                  value={filters.maxPrice ?? ""}
-                  onChange={(e) =>
-                    setFilters({
-                      maxPrice: e.target.value
-                        ? Number(e.target.value)
-                        : undefined,
-                    })
-                  }
-                  className="h-8 text-xs"
-                />
-              </div>
+              {isDraftInverted && (
+                <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                  Мінімальна ціна більша за максимальну — значення вирівняються
+                  після підтвердження.
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-1.5">
@@ -673,12 +1185,19 @@ export function FilterBar({
                     type="button"
                     size="xs"
                     variant={active ? "default" : "outline"}
-                    onClick={() =>
+                    onClick={() => {
+                      const nextMax = active ? undefined : preset.max;
+                      setSliderDraft(null);
+                      setPriceDraft({
+                        synced: `${currency}::${nextMax ?? ""}`,
+                        min: "",
+                        max: nextMax != null ? String(nextMax) : "",
+                      });
                       setFilters({
                         minPrice: undefined,
-                        maxPrice: active ? undefined : preset.max,
-                      })
-                    }
+                        maxPrice: nextMax,
+                      });
+                    }}
                   >
                     {preset.label}
                   </Button>
@@ -691,9 +1210,15 @@ export function FilterBar({
                 variant="ghost"
                 size="xs"
                 className="w-full"
-                onClick={() =>
-                  setFilters({ minPrice: undefined, maxPrice: undefined })
-                }
+                onClick={() => {
+                  setSliderDraft(null);
+                  setPriceDraft({
+                    synced: `${currency}::`,
+                    min: "",
+                    max: "",
+                  });
+                  setFilters({ minPrice: undefined, maxPrice: undefined });
+                }}
               >
                 Скинути ціну
               </Button>
@@ -701,7 +1226,7 @@ export function FilterBar({
           </PopoverContent>
         </Popover>
 
-        {/* 4. Rooms Segmented Control */}
+        {/* 5. Rooms Segmented Control */}
         <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/45 p-0.5">
           {ROOM_OPTIONS.map((opt) => {
             const active = selectedRooms.includes(opt.value);
@@ -725,9 +1250,10 @@ export function FilterBar({
           })}
         </div>
 
-        {/* 5. Right-aligned Sort + All Filters Drawer */}
+        {/* 6. Right-aligned Sort + All Filters Drawer */}
         <div className="ml-auto flex items-center gap-2">
           <Select
+            items={SORT_OPTIONS}
             value={filters.sort ?? "newest"}
             onValueChange={(val) =>
               setFilters({
@@ -735,7 +1261,10 @@ export function FilterBar({
               })
             }
           >
-            <SelectTrigger size="sm" className="h-8 w-[150px] text-xs">
+            <SelectTrigger
+              size="sm"
+              className="h-8 w-[142px] text-xs sm:w-[156px]"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -753,7 +1282,10 @@ export function FilterBar({
                 <Button
                   variant="outline"
                   size="sm"
-                  className={cn("h-8 gap-1.5", activeFilterCount > 0 && ACTIVE_PILL)}
+                  className={cn(
+                    "h-8 gap-1.5",
+                    activeFilterCount > 0 && ACTIVE_PILL
+                  )}
                 />
               }
             >
@@ -766,35 +1298,77 @@ export function FilterBar({
               )}
             </SheetTrigger>
 
-            <SheetContent className="flex flex-col gap-0 overflow-y-auto p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-              <SheetHeader className="border-b px-5 py-3.5">
-                <SheetTitle>Усі фільтри</SheetTitle>
-                <SheetDescription>
+            <SheetContent className="flex flex-col gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
+              <SheetHeader className="border-b px-5 py-4 pr-12">
+                <div className="flex flex-wrap items-center gap-2">
+                  <SheetTitle>Усі фільтри</SheetTitle>
+                  {activeFilterCount > 0 && (
+                    <Badge
+                      variant="secondary"
+                      className="h-5 px-2 text-[11px] font-medium"
+                    >
+                      {formatActiveFiltersCount(activeFilterCount)}
+                    </Badge>
+                  )}
+                </div>
+                <SheetDescription className="tabular-nums">
                   {typeof totalCount === "number"
-                    ? `Знайдено: ${totalCount}`
+                    ? `Знайдено ${formatFlatsCount(totalCount)}`
                     : "Налаштуйте параметри пошуку"}
                 </SheetDescription>
               </SheetHeader>
 
-              <div className="flex-1 space-y-5 overflow-y-auto p-5">
+              <div className="flex-1 space-y-3 overflow-y-auto bg-muted/15 p-4">
+                {/* Seller */}
+                <section className="space-y-2.5 rounded-xl border border-border/70 bg-card p-3.5">
+                  <span className="block text-xs font-medium text-muted-foreground">
+                    Продавець
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {SELLER_OPTIONS.map((opt) => (
+                      <Button
+                        key={opt.value}
+                        type="button"
+                        size="sm"
+                        variant={
+                          (filters.seller ?? "any") === opt.value
+                            ? "default"
+                            : "outline"
+                        }
+                        onClick={() => setFilters({ seller: opt.value })}
+                      >
+                        {opt.label}
+                      </Button>
+                    ))}
+                  </div>
+                </section>
+
                 {/* Sources */}
-                <div className="space-y-2">
-                  <span className="text-xs font-medium text-muted-foreground">
+                <section className="space-y-2.5 rounded-xl border border-border/70 bg-card p-3.5">
+                  <span className="block text-xs font-medium text-muted-foreground">
                     Джерело
                   </span>
                   <div className="grid grid-cols-2 gap-2">
                     {SOURCE_OPTIONS.map((src) => {
-                      const checked = (filters.sources ?? []).includes(src.value);
+                      const checked = (filters.sources ?? []).includes(
+                        src.value
+                      );
                       return (
                         <label
                           key={src.value}
-                          className="flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm hover:bg-muted/50"
+                          className={cn(
+                            "flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm transition-colors hover:bg-muted/50",
+                            checked && "border-foreground/30 bg-foreground/5"
+                          )}
                         >
                           <Checkbox
                             checked={checked}
                             onCheckedChange={() =>
                               setFilters({
-                                sources: toggleInArray(filters.sources, src.value),
+                                sources: toggleInArray(
+                                  filters.sources,
+                                  src.value
+                                ),
                               })
                             }
                           />
@@ -804,16 +1378,14 @@ export function FilterBar({
                       );
                     })}
                   </div>
-                </div>
-
-                <Separator />
+                </section>
 
                 {/* Min AI Score */}
-                <div className="space-y-2">
-                  <span className="text-xs font-medium text-muted-foreground">
+                <section className="space-y-2.5 rounded-xl border border-border/70 bg-card p-3.5">
+                  <span className="block text-xs font-medium text-muted-foreground">
                     Мінімальний AI рейтинг
                   </span>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-4 gap-1.5">
                     {[
                       { label: "Будь-який", val: undefined },
                       { label: "3+", val: 3 },
@@ -824,35 +1396,43 @@ export function FilterBar({
                         key={opt.label}
                         type="button"
                         size="sm"
-                        variant={filters.minScore === opt.val ? "default" : "outline"}
+                        variant={
+                          filters.minScore === opt.val ? "default" : "outline"
+                        }
                         onClick={() => setFilters({ minScore: opt.val })}
                       >
                         {opt.label}
                       </Button>
                     ))}
                   </div>
-                </div>
-
-                <Separator />
+                </section>
 
                 {/* Remont */}
-                <div className="space-y-2">
-                  <span className="text-xs font-medium text-muted-foreground">
+                <section className="space-y-2.5 rounded-xl border border-border/70 bg-card p-3.5">
+                  <span className="block text-xs font-medium text-muted-foreground">
                     Стан / Ремонт
                   </span>
                   <div className="grid grid-cols-2 gap-2">
                     {REMONT_OPTIONS.map((rem) => {
-                      const checked = (filters.remonts ?? []).includes(rem.value);
+                      const checked = (filters.remonts ?? []).includes(
+                        rem.value
+                      );
                       return (
                         <label
                           key={rem.value}
-                          className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm hover:bg-muted/50"
+                          className={cn(
+                            "flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors hover:bg-muted/50",
+                            checked && "border-foreground/30 bg-foreground/5"
+                          )}
                         >
                           <Checkbox
                             checked={checked}
                             onCheckedChange={() =>
                               setFilters({
-                                remonts: toggleInArray(filters.remonts, rem.value),
+                                remonts: toggleInArray(
+                                  filters.remonts,
+                                  rem.value
+                                ),
                               })
                             }
                           />
@@ -861,16 +1441,14 @@ export function FilterBar({
                       );
                     })}
                   </div>
-                </div>
-
-                <Separator />
+                </section>
 
                 {/* Heating */}
-                <div className="space-y-2">
-                  <span className="text-xs font-medium text-muted-foreground">
+                <section className="space-y-2.5 rounded-xl border border-border/70 bg-card p-3.5">
+                  <span className="block text-xs font-medium text-muted-foreground">
                     Опалення
                   </span>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {HEATING_OPTIONS.map((opt) => (
                       <Button
                         key={opt.value}
@@ -887,65 +1465,74 @@ export function FilterBar({
                       </Button>
                     ))}
                   </div>
-                </div>
-
-                <Separator />
+                </section>
 
                 {/* Amenities & Visibility */}
-                <div className="space-y-3">
-                  <span className="text-xs font-medium text-muted-foreground">
+                <section className="space-y-1 rounded-xl border border-border/70 bg-card p-3.5">
+                  <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
                     Зручності та показ
                   </span>
 
-                  <label className="flex items-center justify-between gap-3 text-sm">
-                    <span>Двоспальне ліжко</span>
-                    <Switch
-                      checked={Boolean(filters.onlyDoubleBed)}
-                      onCheckedChange={(checked) =>
-                        setFilters({ onlyDoubleBed: checked })
-                      }
-                    />
-                  </label>
+                  <div className="divide-y divide-border/50">
+                    <label className="flex cursor-pointer items-center justify-between gap-3 py-2 text-sm">
+                      <span>Двоспальне ліжко</span>
+                      <Switch
+                        checked={Boolean(filters.onlyDoubleBed)}
+                        onCheckedChange={(checked) =>
+                          setFilters({ onlyDoubleBed: checked })
+                        }
+                      />
+                    </label>
 
-                  <label className="flex items-center justify-between gap-3 text-sm">
-                    <span>Лише з ванною (без душу)</span>
-                    <Switch
-                      checked={Boolean(filters.onlyBathtub)}
-                      onCheckedChange={(checked) =>
-                        setFilters({ onlyBathtub: checked })
-                      }
-                    />
-                  </label>
+                    <label className="flex cursor-pointer items-center justify-between gap-3 py-2 text-sm">
+                      <span>Лише з ванною (без душу)</span>
+                      <Switch
+                        checked={Boolean(filters.onlyBathtub)}
+                        onCheckedChange={(checked) =>
+                          setFilters({ onlyBathtub: checked })
+                        }
+                      />
+                    </label>
 
-                  <label className="flex items-center justify-between gap-3 text-sm">
-                    <span>Лише в межах зони пошуку</span>
-                    <Switch
-                      checked={Boolean(filters.onlyInZone)}
-                      onCheckedChange={(checked) =>
-                        setFilters({ onlyInZone: checked })
-                      }
-                    />
-                  </label>
+                    <label className="flex cursor-pointer items-center justify-between gap-3 py-2 text-sm">
+                      <span>Лише в межах зони пошуку</span>
+                      <Switch
+                        checked={Boolean(filters.onlyInZone)}
+                        onCheckedChange={(checked) =>
+                          setFilters({ onlyInZone: checked })
+                        }
+                      />
+                    </label>
 
-                  <label className="flex items-center justify-between gap-3 text-sm">
-                    <span>Приховувати приховані</span>
-                    <Switch
-                      checked={filters.hideHidden ?? true}
-                      onCheckedChange={(checked) =>
-                        setFilters({ hideHidden: checked })
-                      }
-                    />
-                  </label>
-                </div>
+                    <label className="flex cursor-pointer items-center justify-between gap-3 py-2 text-sm">
+                      <span>Без шахраїв (приховувати підозрілі)</span>
+                      <Switch
+                        checked={Boolean(filters.hideScam)}
+                        onCheckedChange={(checked) =>
+                          setFilters({ hideScam: checked })
+                        }
+                      />
+                    </label>
 
-                <Separator />
+                    <label className="flex cursor-pointer items-center justify-between gap-3 pt-2 pb-0.5 text-sm">
+                      <span>Приховувати приховані</span>
+                      <Switch
+                        checked={filters.hideHidden ?? true}
+                        onCheckedChange={(checked) =>
+                          setFilters({ hideHidden: checked })
+                        }
+                      />
+                    </label>
+                  </div>
+                </section>
 
                 {/* Status */}
-                <div className="space-y-2">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Статус
+                <section className="space-y-2.5 rounded-xl border border-border/70 bg-card p-3.5">
+                  <span className="block text-xs font-medium text-muted-foreground">
+                    Статус оголошення
                   </span>
                   <Select
+                    items={STATUS_OPTIONS}
                     value={filters.status ?? "all"}
                     onValueChange={(val) =>
                       setFilters({
@@ -964,26 +1551,32 @@ export function FilterBar({
                       ))}
                     </SelectContent>
                   </Select>
-                </div>
+                </section>
               </div>
 
-              <SheetFooter className="border-t p-4">
+              <SheetFooter className="border-t bg-popover p-4">
                 <div className="flex w-full items-center gap-2">
                   <Button
                     type="button"
                     variant="outline"
+                    disabled={activeFilterCount === 0}
                     className="flex-1 gap-1.5"
-                    onClick={resetFilters}
+                    onClick={handleResetAll}
                   >
                     <RotateCcwIcon className="size-3.5" />
-                    <span>Скинути</span>
+                    <span>
+                      Скинути
+                      {activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+                    </span>
                   </Button>
                   <Button
                     type="button"
-                    className="flex-1"
+                    className="flex-1 tabular-nums"
                     onClick={() => setSheetOpen(false)}
                   >
-                    Показати {typeof totalCount === "number" ? `(${totalCount})` : ""}
+                    {typeof totalCount === "number"
+                      ? `Показати ${formatFlatsCountAccusative(totalCount)}`
+                      : "Показати"}
                   </Button>
                 </div>
               </SheetFooter>
@@ -992,11 +1585,12 @@ export function FilterBar({
         </div>
       </div>
 
-      {/* Secondary Strip: Soft Quick Pills + Active Chips + Count */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Secondary Strip: Horizontal scroll on narrow viewports, clean wrap on desktop */}
+      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+        <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 lg:flex-wrap lg:overflow-visible">
           <button
             type="button"
+            aria-pressed={Boolean(filters.onlyInZone)}
             onClick={() => setFilters({ onlyInZone: !filters.onlyInZone })}
             className={cn(
               QUICK_PILL_BASE,
@@ -1007,6 +1601,7 @@ export function FilterBar({
           </button>
           <button
             type="button"
+            aria-pressed={filters.seller === "owner"}
             onClick={() =>
               setFilters({
                 seller: filters.seller === "owner" ? "any" : "owner",
@@ -1014,13 +1609,16 @@ export function FilterBar({
             }
             className={cn(
               QUICK_PILL_BASE,
-              filters.seller === "owner" ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
+              filters.seller === "owner"
+                ? QUICK_PILL_ACTIVE
+                : QUICK_PILL_INACTIVE
             )}
           >
             Власник
           </button>
           <button
             type="button"
+            aria-pressed={filters.minScore === 4}
             onClick={() =>
               setFilters({
                 minScore: filters.minScore === 4 ? undefined : 4,
@@ -1035,6 +1633,7 @@ export function FilterBar({
           </button>
           <button
             type="button"
+            aria-pressed={Boolean(filters.hideScam)}
             onClick={() => setFilters({ hideScam: !filters.hideScam })}
             className={cn(
               QUICK_PILL_BASE,
@@ -1045,6 +1644,7 @@ export function FilterBar({
           </button>
           <button
             type="button"
+            aria-pressed={Boolean(filters.onlyBathtub)}
             onClick={() => setFilters({ onlyBathtub: !filters.onlyBathtub })}
             className={cn(
               QUICK_PILL_BASE,
@@ -1055,7 +1655,10 @@ export function FilterBar({
           </button>
           <button
             type="button"
-            onClick={() => setFilters({ onlyDoubleBed: !filters.onlyDoubleBed })}
+            aria-pressed={Boolean(filters.onlyDoubleBed)}
+            onClick={() =>
+              setFilters({ onlyDoubleBed: !filters.onlyDoubleBed })
+            }
             className={cn(
               QUICK_PILL_BASE,
               filters.onlyDoubleBed ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
@@ -1065,14 +1668,14 @@ export function FilterBar({
           </button>
 
           {extraChips.length > 0 && (
-            <Separator orientation="vertical" className="mx-0.5 h-4" />
+            <Separator orientation="vertical" className="mx-0.5 h-4 shrink-0" />
           )}
 
           {extraChips.map((chip) => (
             <Badge
               key={chip.key}
               variant="secondary"
-              className="h-7 gap-1 rounded-full pr-1.5 text-[11px] font-normal"
+              className="h-7 shrink-0 gap-1 rounded-full pr-1.5 text-[11px] font-normal whitespace-nowrap"
             >
               <span>{chip.label}</span>
               <button
@@ -1089,8 +1692,8 @@ export function FilterBar({
           {activeFilterCount > 0 && (
             <button
               type="button"
-              onClick={resetFilters}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              onClick={handleResetAll}
+              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <RotateCcwIcon className="size-3" />
               Скинути ({activeFilterCount})
@@ -1099,9 +1702,11 @@ export function FilterBar({
         </div>
 
         {(typeof totalCount === "number" || analysisHref) && (
-          <div className="flex shrink-0 items-center gap-2.5 text-xs text-muted-foreground">
+          <div className="flex shrink-0 items-center justify-between gap-2.5 text-xs text-muted-foreground sm:justify-end">
             <span className="tabular-nums">
-              {isLoading ? "Оновлення..." : `Знайдено: ${totalCount ?? 0}`}
+              {isLoading
+                ? "Оновлення..."
+                : formatFlatsCount(totalCount ?? 0)}
             </span>
             {analysisHref && (
               <Link

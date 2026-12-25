@@ -28,14 +28,17 @@ import {
   isGeminiChecked,
 } from "./flat-utils";
 
-interface FlatCardProps {
+export interface FlatCardProps {
   flat: FlatListing;
   currency?: "UAH" | "USD";
   selected?: boolean;
   onSelect?: (flat: FlatListing) => void;
   onHover?: (id: string | null) => void;
   onStatusChange?: (id: string, nextStatus: FlatStatus) => void;
+  onQuickRecheck?: (id: string) => void | Promise<void>;
 }
+
+const MAX_VISIBLE_DOTS = 5;
 
 export const FlatCard = React.memo(function FlatCard({
   flat,
@@ -44,9 +47,11 @@ export const FlatCard = React.memo(function FlatCard({
   onSelect,
   onHover,
   onStatusChange,
+  onQuickRecheck,
 }: FlatCardProps) {
   const [carouselApi, setCarouselApi] = React.useState<CarouselApi>();
   const [currentSlide, setCurrentSlide] = React.useState(0);
+  const [isQueueingAi, setIsQueueingAi] = React.useState(false);
 
   const photos = flat.photos.slice(0, 10);
   const scoreMeta = getScoreMeta(flat.score);
@@ -54,14 +59,25 @@ export const FlatCard = React.memo(function FlatCard({
   const isSaved = flat.status === "saved";
   const isHidden = flat.status === "hidden";
   const checked = isGeminiChecked(flat);
+  const isAiQueued = flat.recheckRequested || isQueueingAi;
+
+  const pricePerSqm =
+    flat.area != null && flat.area > 0 && flat.priceUah > 0
+      ? Math.round(flat.priceUah / flat.area)
+      : null;
+
+  const safeSlide =
+    photos.length > 0 ? Math.min(currentSlide, photos.length - 1) : 0;
 
   React.useEffect(() => {
     if (!carouselApi) return;
     const onSlideSelect = () => setCurrentSlide(carouselApi.selectedScrollSnap());
-    onSlideSelect();
+    queueMicrotask(onSlideSelect);
     carouselApi.on("select", onSlideSelect);
+    carouselApi.on("reInit", onSlideSelect);
     return () => {
       carouselApi.off("select", onSlideSelect);
+      carouselApi.off("reInit", onSlideSelect);
     };
   }, [carouselApi]);
 
@@ -83,15 +99,49 @@ export const FlatCard = React.memo(function FlatCard({
     .filter((item): item is string => Boolean(item))
     .join(" · ");
 
+  const dotCount = Math.min(photos.length, MAX_VISIBLE_DOTS);
+  const dotWindowStart =
+    photos.length <= MAX_VISIBLE_DOTS
+      ? 0
+      : Math.max(
+          0,
+          Math.min(safeSlide - 2, photos.length - MAX_VISIBLE_DOTS)
+        );
+
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onSelect?.(flat);
+    }
+  };
+
+  const handleQuickRecheckClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (!onQuickRecheck || isAiQueued) return;
+    setIsQueueingAi(true);
+    Promise.resolve(onQuickRecheck(flat.id))
+      .catch(() => {
+        // Parent mutation handles error feedback.
+      })
+      .finally(() => {
+        setIsQueueingAi(false);
+      });
+  };
+
   return (
     <article
+      data-flat-id={flat.id}
+      tabIndex={0}
       onMouseEnter={() => onHover?.(flat.id)}
       onMouseLeave={() => onHover?.(null)}
       onClick={() => onSelect?.(flat)}
+      onKeyDown={handleCardKeyDown}
       className={cn(
-        "group/card flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-border/70 bg-card text-card-foreground shadow-xs transition-all duration-200 hover:border-border hover:shadow-md",
-        selected && "border-primary/60 ring-2 ring-primary/30",
-        isHidden && "opacity-55"
+        "group/card flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-border/70 bg-card text-card-foreground shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-border hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        selected &&
+          "border-primary/65 shadow-md ring-2 ring-primary/25 dark:ring-primary/35",
+        isHidden && "opacity-55 hover:opacity-80"
       )}
     >
       {/* Photo carousel */}
@@ -105,9 +155,9 @@ export const FlatCard = React.memo(function FlatCard({
             <CarouselContent className="ml-0 h-full">
               {photos.map((src, idx) => {
                 const isNear =
-                  idx === currentSlide ||
-                  idx === (currentSlide + 1) % photos.length ||
-                  idx === (currentSlide - 1 + photos.length) % photos.length;
+                  idx === safeSlide ||
+                  idx === (safeSlide + 1) % photos.length ||
+                  idx === (safeSlide - 1 + photos.length) % photos.length;
                 return (
                   <CarouselItem key={`${src}-${idx}`} className="h-full pl-0">
                     {isNear ? (
@@ -127,35 +177,73 @@ export const FlatCard = React.memo(function FlatCard({
             {photos.length > 1 && (
               <>
                 <CarouselPrevious
+                  aria-label="Попереднє фото"
                   onClick={(e) => {
                     e.stopPropagation();
                     carouselApi?.scrollPrev();
                   }}
-                  className="left-2 h-7 w-7 border-0 bg-black/45 text-white opacity-0 backdrop-blur-md transition-opacity hover:bg-black/65 hover:text-white group-hover/card:opacity-100"
+                  className="left-2 h-7 w-7 border-0 bg-black/45 text-white opacity-0 backdrop-blur-md transition-opacity hover:bg-black/65 hover:text-white focus-visible:opacity-100 group-hover/card:opacity-100"
                 />
                 <CarouselNext
+                  aria-label="Наступне фото"
                   onClick={(e) => {
                     e.stopPropagation();
                     carouselApi?.scrollNext();
                   }}
-                  className="right-2 h-7 w-7 border-0 bg-black/45 text-white opacity-0 backdrop-blur-md transition-opacity hover:bg-black/65 hover:text-white group-hover/card:opacity-100"
+                  className="right-2 h-7 w-7 border-0 bg-black/45 text-white opacity-0 backdrop-blur-md transition-opacity hover:bg-black/65 hover:text-white focus-visible:opacity-100 group-hover/card:opacity-100"
                 />
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/45 to-transparent" />
-                <span className="pointer-events-none absolute right-2.5 bottom-2 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-medium tabular-nums text-white backdrop-blur-xs">
-                  {currentSlide + 1}/{photos.length}
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-11 bg-gradient-to-t from-black/50 via-black/15 to-transparent" />
+
+                {/* Subtle pagination dots (up to 5 indicators) */}
+                <div
+                  className="absolute bottom-2.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {Array.from({ length: dotCount }).map((_, i) => {
+                    const slideIdx = dotWindowStart + i;
+                    const isActive = slideIdx === safeSlide;
+                    const isEdgeSmall =
+                      photos.length > MAX_VISIBLE_DOTS &&
+                      ((i === 0 && dotWindowStart > 0) ||
+                        (i === dotCount - 1 &&
+                          dotWindowStart + dotCount < photos.length));
+                    return (
+                      <button
+                        key={slideIdx}
+                        type="button"
+                        aria-label={`Фото ${slideIdx + 1}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          carouselApi?.scrollTo(slideIdx);
+                        }}
+                        className={cn(
+                          "cursor-pointer rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white",
+                          isActive
+                            ? "h-1.5 w-2.5 bg-white shadow-xs"
+                            : isEdgeSmall
+                              ? "h-1 w-1 bg-white/45 hover:bg-white/75"
+                              : "h-1.5 w-1.5 bg-white/55 hover:bg-white/85"
+                        )}
+                      />
+                    );
+                  })}
+                </div>
+
+                <span className="pointer-events-none absolute right-2.5 bottom-2 z-10 rounded-full bg-black/45 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white/90 backdrop-blur-xs">
+                  {safeSlide + 1}/{photos.length}
                 </span>
               </>
             )}
           </Carousel>
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-muted-foreground">
-            <ImageOff className="h-6 w-6 opacity-60" />
-            <span className="text-xs">Немає фото</span>
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-muted/70 text-muted-foreground">
+            <ImageOff className="h-6 w-6 opacity-50" />
+            <span className="text-xs text-muted-foreground/80">Немає фото</span>
           </div>
         )}
 
         {/* Top-left: single crisp score pill */}
-        <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5">
+        <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5">
           <span
             className={cn(
               "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums shadow-xs backdrop-blur-md",
@@ -167,7 +255,7 @@ export const FlatCard = React.memo(function FlatCard({
         </div>
 
         {/* Top-right: sleek dark-glass quick actions */}
-        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+        <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
           <Button
             type="button"
             variant="ghost"
@@ -177,7 +265,7 @@ export const FlatCard = React.memo(function FlatCard({
               e.stopPropagation();
               onStatusChange?.(flat.id, isSaved ? "viewed" : "saved");
             }}
-            className="h-7 w-7 rounded-full bg-black/40 text-white backdrop-blur-md hover:bg-black/60 hover:text-white"
+            className="h-7 w-7 rounded-full bg-black/40 text-white backdrop-blur-md transition-all hover:bg-black/65 hover:text-white focus-visible:ring-2 focus-visible:ring-white/80"
           >
             <Heart
               className={cn(
@@ -195,7 +283,7 @@ export const FlatCard = React.memo(function FlatCard({
               e.stopPropagation();
               onStatusChange?.(flat.id, isHidden ? "viewed" : "hidden");
             }}
-            className="h-7 w-7 rounded-full bg-black/40 text-white backdrop-blur-md hover:bg-black/60 hover:text-white"
+            className="h-7 w-7 rounded-full bg-black/40 text-white backdrop-blur-md transition-all hover:bg-black/65 hover:text-white focus-visible:ring-2 focus-visible:ring-white/80"
           >
             <EyeOff
               className={cn(
@@ -220,12 +308,18 @@ export const FlatCard = React.memo(function FlatCard({
       {/* Clean typographic body */}
       <div className="flex flex-1 flex-col gap-2 p-3.5">
         <div className="flex items-baseline justify-between gap-2">
-          <div className="flex flex-wrap items-baseline gap-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
             <span className="text-[17px] font-bold tracking-tight tabular-nums">
               {primary}
             </span>
             <span className="text-xs tabular-nums text-muted-foreground">
               {secondary}
+              {pricePerSqm != null && (
+                <span className="text-muted-foreground/75">
+                  {" · "}
+                  {formatMoney(pricePerSqm, "UAH")}/м²
+                </span>
+              )}
             </span>
             {flat.previousPriceUah != null &&
               flat.previousPriceUah !== flat.priceUah && (
@@ -251,35 +345,73 @@ export const FlatCard = React.memo(function FlatCard({
         </div>
 
         <div className="space-y-0.5">
-          <div className="truncate text-sm font-medium text-foreground">
-            {addressLine}
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 truncate text-sm font-medium text-foreground">
+              {addressLine}
+            </div>
+            {flat.inZone && (
+              <span
+                title="У зоні пошуку"
+                className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span>У зоні</span>
+              </span>
+            )}
           </div>
           <div className="truncate text-xs text-muted-foreground">
             {[flat.district || null, specsLine || null].filter(Boolean).join(" · ")}
           </div>
         </div>
 
-        {/* Hairline footer: Source + Gemini status */}
+        {/* Hairline footer: Source (+ Owner) + Gemini status */}
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-            <SourceLogo
-              source={flat.source}
-              sourceLabel={flat.sourceLabel}
-              className="h-3.5 w-3.5"
-            />
-            <span className="truncate">{getSourceLabel(flat)}</span>
-          </span>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+              <SourceLogo
+                source={flat.source}
+                sourceLabel={flat.sourceLabel}
+                className="h-3.5 w-3.5 shrink-0"
+              />
+              <span className="truncate">{getSourceLabel(flat)}</span>
+            </span>
+            {flat.seller === "owner" && (
+              <>
+                <span aria-hidden="true" className="text-muted-foreground/50">
+                  ·
+                </span>
+                <span className="shrink-0 font-medium text-foreground/75">
+                  Власник
+                </span>
+              </>
+            )}
+          </div>
 
           {checked ? (
             <span className="inline-flex shrink-0 items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400">
               <GeminiIcon className="h-3 w-3" />
               <span>Gemini</span>
             </span>
-          ) : flat.recheckRequested ? (
+          ) : isAiQueued ? (
             <span className="inline-flex shrink-0 items-center gap-1 font-medium text-amber-600 dark:text-amber-400">
               <GeminiIcon className="h-3 w-3 animate-spin" />
               <span>В черзі AI</span>
             </span>
+          ) : onQuickRecheck ? (
+            <button
+              type="button"
+              aria-label="Запустити перевірку Gemini AI"
+              onClick={handleQuickRecheckClick}
+              className="group/ai -mr-1.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground/75 transition-colors hover:bg-indigo-500/10 hover:text-indigo-600 focus-visible:bg-indigo-500/10 focus-visible:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:hover:text-indigo-400 dark:focus-visible:text-indigo-400"
+            >
+              <GeminiIcon className="h-3 w-3 opacity-40 grayscale transition-all group-hover/ai:opacity-100 group-hover/ai:grayscale-0 group-focus-visible/ai:opacity-100 group-focus-visible/ai:grayscale-0" />
+              <span className="group-hover/ai:hidden group-focus-visible/ai:hidden">
+                Без AI
+              </span>
+              <span className="hidden group-hover/ai:inline group-focus-visible/ai:inline">
+                Запустити AI
+              </span>
+            </button>
           ) : (
             <span className="shrink-0 text-muted-foreground/70">Без AI</span>
           )}

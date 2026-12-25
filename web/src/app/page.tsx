@@ -9,7 +9,17 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { List, Map as MapIcon } from "lucide-react";
+import {
+  AlertCircle,
+  Compass,
+  List,
+  Map as MapIcon,
+  RefreshCw,
+  RotateCcw,
+  SearchX,
+  X,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { FlatListing, FlatStatus, StreetStat, StreetTier } from "@/types/flat";
 import { useFlatFilters } from "@/hooks/use-flat-filters";
 import { FilterBar } from "@/components/filters/filter-bar";
@@ -28,6 +38,7 @@ const LvivMap = dynamic(() => import("@/components/map/lviv-map"), {
 });
 
 type FlatsResponse = FlatListing[] | { items: FlatListing[]; total?: number };
+type MobileTab = "list" | "map";
 
 function ExploreContent() {
   const queryClient = useQueryClient();
@@ -37,10 +48,50 @@ function ExploreContent() {
   const [hoveredId, setHoveredId] = React.useState<string | null>(null);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
+  const [mobileTab, setMobileTab] = React.useState<MobileTab>("list");
+  const [feedbackError, setFeedbackError] = React.useState<string | null>(null);
+  const feedbackTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
+  React.useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showFeedbackError = React.useCallback((message: string) => {
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    setFeedbackError(message);
+    feedbackTimerRef.current = setTimeout(() => {
+      setFeedbackError(null);
+      feedbackTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  const dismissFeedbackError = React.useCallback(() => {
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    setFeedbackError(null);
+  }, []);
 
   const queryString = toQueryString();
 
-  const { data, isLoading, isError, error } = useQuery<FlatsResponse>({
+  const {
+    data,
+    isLoading,
+    isFetching,
+    isPlaceholderData,
+    isError,
+    error,
+    refetch,
+  } = useQuery<FlatsResponse>({
     queryKey: ["flats", queryString],
     placeholderData: keepPreviousData,
     queryFn: async () => {
@@ -50,6 +101,18 @@ function ExploreContent() {
         throw new Error(`Помилка завантаження (${res.status})`);
       }
       return res.json();
+    },
+    refetchInterval: (query) => {
+      const d = query.state.data;
+      const items = d ? (Array.isArray(d) ? d : (d.items ?? [])) : [];
+      return items.some(
+        (f) =>
+          f.recheckRequested ||
+          f.recheckStatus === "pending" ||
+          f.recheckStatus === "processing"
+      )
+        ? 10_000
+        : false;
     },
   });
 
@@ -62,12 +125,38 @@ function ExploreContent() {
     ? listings.length
     : (data?.total ?? listings.length);
 
+  const mappedCount = React.useMemo(
+    () =>
+      listings.filter(
+        (item) =>
+          item.lat != null &&
+          item.lon != null &&
+          Number.isFinite(item.lat) &&
+          Number.isFinite(item.lon)
+      ).length,
+    [listings]
+  );
+
   const selectedIndex = React.useMemo(
     () => (selectedId ? listings.findIndex((f) => f.id === selectedId) : -1),
     [listings, selectedId]
   );
 
   const selectedFlat = selectedIndex >= 0 ? listings[selectedIndex] : null;
+
+  const scrollCardIntoView = React.useCallback((id: string) => {
+    if (typeof document === "undefined") return;
+    const escaped = id.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const candidates = document.querySelectorAll<HTMLElement>(
+      `[data-flat-id="${escaped}"]`
+    );
+    for (const el of candidates) {
+      if (el.offsetParent !== null) {
+        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        break;
+      }
+    }
+  }, []);
 
   const updateMutation = useMutation({
     mutationFn: async ({
@@ -77,7 +166,7 @@ function ExploreContent() {
       id: string;
       patch: { status?: FlatStatus; userNote?: string };
     }) => {
-      const res = await fetch(`/api/flats/${id}`, {
+      const res = await fetch(`/api/flats/${encodeURIComponent(id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
@@ -88,25 +177,41 @@ function ExploreContent() {
       return res.json();
     },
     onSuccess: (_data, variables) => {
+      dismissFeedbackError();
       queryClient.invalidateQueries({ queryKey: ["flats"] });
       queryClient.invalidateQueries({ queryKey: ["flat", variables.id] });
       queryClient.invalidateQueries({ queryKey: ["queue-count"] });
+    },
+    onError: (err) => {
+      showFeedbackError(
+        err instanceof Error ? err.message : "Не вдалося оновити статус"
+      );
     },
   });
 
   const recheckMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await fetch(`/api/flats/${id}/recheck`, { method: "POST" });
+      const res = await fetch(`/api/flats/${encodeURIComponent(id)}/recheck`, {
+        method: "POST",
+      });
       if (!res.ok) {
-        throw new Error(`Не вдалося поставити в чергу (${res.status})`);
+        throw new Error(`Не вдалося поставити в чергу AI (${res.status})`);
       }
       return res.json();
     },
     onSuccess: (_data, id) => {
+      dismissFeedbackError();
       queryClient.invalidateQueries({ queryKey: ["flats"] });
       queryClient.invalidateQueries({ queryKey: ["flat", id] });
       queryClient.invalidateQueries({ queryKey: ["ai-queue"] });
       queryClient.invalidateQueries({ queryKey: ["queue-count"] });
+    },
+    onError: (err) => {
+      showFeedbackError(
+        err instanceof Error
+          ? err.message
+          : "Не вдалося поставити оголошення в чергу AI"
+      );
     },
   });
 
@@ -114,6 +219,15 @@ function ExploreContent() {
     setSelectedId(flat.id);
     setSheetOpen(true);
   }, []);
+
+  const handleSelectFromMap = React.useCallback(
+    (flat: FlatListing) => {
+      setSelectedId(flat.id);
+      setSheetOpen(true);
+      scrollCardIntoView(flat.id);
+    },
+    [scrollCardIntoView]
+  );
 
   const handleStatusChange = React.useCallback(
     (id: string, nextStatus: FlatStatus) => {
@@ -136,13 +250,43 @@ function ExploreContent() {
     [recheckMutation]
   );
 
+  const hasLocationFilters = Boolean(
+    filters.districts?.length ||
+      filters.streets?.length ||
+      filters.onlyInZone ||
+      filters.bounds
+  );
+  const hasPriceFilters =
+    filters.minPrice != null || filters.maxPrice != null;
+
   const currency = filters.currency ?? "UAH";
 
   const listPanel = (
     <div className="space-y-4">
       {isError && (
-        <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
-          {error instanceof Error ? error.message : "Не вдалося завантажити оголошення."}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/35 bg-destructive/8 px-4 py-3 text-sm text-destructive"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>
+              {error instanceof Error
+                ? error.message
+                : "Не вдалося завантажити оголошення."}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+            className="shrink-0 gap-1.5 border-destructive/30 bg-background/80 text-destructive hover:bg-destructive/10 hover:text-destructive"
+          >
+            <RefreshCw className={cn("h-3 w-3", isFetching && "animate-spin")} />
+            <span>Повторити</span>
+          </Button>
         </div>
       )}
 
@@ -151,21 +295,112 @@ function ExploreContent() {
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="h-72 animate-pulse rounded-2xl border border-border/60 bg-card"
-            />
+              className="overflow-hidden rounded-2xl border border-border/60 bg-card"
+            >
+              <div className="aspect-[16/10] w-full animate-pulse bg-muted" />
+              <div className="space-y-2.5 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-5 w-32 animate-pulse rounded-md bg-muted" />
+                  <div className="h-3.5 w-16 animate-pulse rounded bg-muted" />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-4 w-3/4 animate-pulse rounded bg-muted" />
+                  <div className="h-3.5 w-5/6 animate-pulse rounded bg-muted/80" />
+                </div>
+                <div className="flex items-center justify-between border-t border-border/40 pt-2">
+                  <div className="h-3 w-16 animate-pulse rounded bg-muted" />
+                  <div className="h-3 w-14 animate-pulse rounded bg-muted" />
+                </div>
+              </div>
+            </div>
           ))}
         </div>
-      ) : listings.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border/80 bg-card/50 py-16 text-center">
-          <p className="text-sm font-medium">За цими фільтрами квартир не знайдено</p>
-          {activeFilterCount > 0 && (
-            <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
-              Скинути фільтри
-            </Button>
-          )}
+      ) : isError && listings.length === 0 ? null : listings.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-border/80 bg-card/50 px-6 py-16 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+            <SearchX className="h-5 w-5" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-foreground">
+              {activeFilterCount > 0
+                ? "За цими фільтрами квартир не знайдено"
+                : "Оголошень поки немає"}
+            </p>
+            <p className="max-w-sm text-xs text-muted-foreground">
+              {activeFilterCount > 0
+                ? "Спробуйте розширити область пошуку або скинути частину обмежень."
+                : "Оновіть список або поверніться трохи пізніше."}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {activeFilterCount > 0 ? (
+              <>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  onClick={resetFilters}
+                  className="gap-1.5"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Скинути фільтри</span>
+                </Button>
+                {hasLocationFilters && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setFilters({
+                        districts: [],
+                        streets: [],
+                        onlyInZone: false,
+                        bounds: null,
+                      })
+                    }
+                    className="gap-1.5"
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    <span>Переглянути всі райони</span>
+                  </Button>
+                )}
+                {hasPriceFilters && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setFilters({ minPrice: undefined, maxPrice: undefined })
+                    }
+                  >
+                    Без ліміту ціни
+                  </Button>
+                )}
+              </>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isFetching}
+                onClick={() => void refetch()}
+                className="gap-1.5"
+              >
+                <RefreshCw
+                  className={cn("h-3.5 w-3.5", isFetching && "animate-spin")}
+                />
+                <span>Оновити</span>
+              </Button>
+            )}
+          </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div
+          className={cn(
+            "grid grid-cols-1 gap-4 transition-opacity duration-150 md:grid-cols-2",
+            isPlaceholderData && "opacity-65"
+          )}
+        >
           {listings.map((flat) => (
             <FlatCard
               key={flat.id}
@@ -175,6 +410,7 @@ function ExploreContent() {
               onSelect={handleSelectFlat}
               onHover={setHoveredId}
               onStatusChange={handleStatusChange}
+              onQuickRecheck={handleRecheck}
             />
           ))}
         </div>
@@ -221,9 +457,10 @@ function ExploreContent() {
   const mapNode = (className: string) => (
     <LvivMap
       listings={listings}
+      currency={currency}
       hoveredId={hoveredId}
       selectedId={selectedId}
-      onSelectFlat={handleSelectFlat}
+      onSelectFlat={handleSelectFromMap}
       onHoverFlat={setHoveredId}
       onBoundsChange={handleBoundsChange}
       activeBounds={filters.bounds ?? null}
@@ -247,6 +484,26 @@ function ExploreContent() {
           analysisHref={queryString ? `/analysis?${queryString}` : "/analysis"}
           streets={streetsData?.streets}
         />
+
+        {feedbackError && (
+          <div className="mt-2 flex justify-center sm:justify-start">
+            <div
+              role="alert"
+              className="inline-flex max-w-full items-center gap-2 rounded-full border border-destructive/30 bg-destructive/10 px-3 py-1 text-xs font-medium text-destructive"
+            >
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{feedbackError}</span>
+              <button
+                type="button"
+                aria-label="Закрити повідомлення"
+                onClick={dismissFeedbackError}
+                className="shrink-0 cursor-pointer rounded-full p-0.5 transition-colors hover:bg-destructive/15"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Desktop split layout */}
@@ -258,25 +515,71 @@ function ExploreContent() {
       </div>
 
       {/* Mobile Tabs (List / Map) */}
-      <div className="p-4 lg:hidden">
-        <Tabs defaultValue="list">
-          <TabsList className="mb-3 grid w-full grid-cols-2">
-            <TabsTrigger value="list">
-              <List className="h-4 w-4" />
-              Список ({totalCount})
+      <div className="p-4 pb-20 lg:hidden">
+        <Tabs
+          value={mobileTab}
+          onValueChange={(val) => setMobileTab(val as MobileTab)}
+        >
+          <TabsList className="mb-3 grid h-10 w-full grid-cols-2 rounded-xl p-1">
+            <TabsTrigger
+              value="list"
+              className="gap-1.5 rounded-lg text-xs font-medium"
+            >
+              <List className="h-3.5 w-3.5" />
+              <span>Список</span>
+              <span className="rounded-full bg-foreground/10 px-1.5 py-0.2 text-[11px] font-semibold tabular-nums">
+                {totalCount}
+              </span>
             </TabsTrigger>
-            <TabsTrigger value="map">
-              <MapIcon className="h-4 w-4" />
-              Карта
+            <TabsTrigger
+              value="map"
+              className="gap-1.5 rounded-lg text-xs font-medium"
+            >
+              <MapIcon className="h-3.5 w-3.5" />
+              <span>Карта</span>
+              <span className="rounded-full bg-foreground/10 px-1.5 py-0.2 text-[11px] font-semibold tabular-nums">
+                {mappedCount}
+              </span>
             </TabsTrigger>
           </TabsList>
           <TabsContent value="list">{listPanel}</TabsContent>
           <TabsContent value="map">
-            <div className="h-[calc(100vh-13rem)] overflow-hidden rounded-xl border">
+            <div className="h-[calc(100vh-13rem)] overflow-hidden rounded-xl border border-border/70">
               {mapNode("h-full w-full")}
             </div>
           </TabsContent>
         </Tabs>
+
+        {!sheetOpen && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center lg:hidden">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() =>
+                setMobileTab((prev) => (prev === "list" ? "map" : "list"))
+              }
+              className="pointer-events-auto h-9 gap-2 rounded-full px-4 text-xs font-semibold shadow-lg ring-1 ring-black/10 dark:ring-white/15"
+            >
+              {mobileTab === "list" ? (
+                <>
+                  <MapIcon className="h-3.5 w-3.5" />
+                  <span>Карта</span>
+                  <span className="rounded-full bg-primary-foreground/20 px-1.5 py-0.2 text-[11px] tabular-nums">
+                    {mappedCount}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <List className="h-3.5 w-3.5" />
+                  <span>Список</span>
+                  <span className="rounded-full bg-primary-foreground/20 px-1.5 py-0.2 text-[11px] tabular-nums">
+                    {totalCount}
+                  </span>
+                </>
+              )}
+            </Button>
+          </div>
+        )}
       </div>
 
       <FlatDetailSheet
@@ -288,12 +591,20 @@ function ExploreContent() {
         onRecheck={handleRecheck}
         onPrevFlat={
           selectedIndex > 0
-            ? () => setSelectedId(listings[selectedIndex - 1].id)
+            ? () => {
+                const prevId = listings[selectedIndex - 1].id;
+                setSelectedId(prevId);
+                scrollCardIntoView(prevId);
+              }
             : undefined
         }
         onNextFlat={
           selectedIndex >= 0 && selectedIndex < listings.length - 1
-            ? () => setSelectedId(listings[selectedIndex + 1].id)
+            ? () => {
+                const nextId = listings[selectedIndex + 1].id;
+                setSelectedId(nextId);
+                scrollCardIntoView(nextId);
+              }
             : undefined
         }
         currentIndex={selectedIndex >= 0 ? selectedIndex : undefined}
