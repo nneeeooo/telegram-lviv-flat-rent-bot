@@ -1,4 +1,4 @@
-import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db";
 import {
   listingPhotos,
@@ -8,9 +8,12 @@ import {
   streetOverrides,
   userFlatStates,
 } from "@/db/schema";
+import { isGeminiChecked } from "@/components/flats/flat-utils";
 import { MOCK_LISTINGS } from "@/lib/mock-data";
 import { ALL_STREETS, STREETS_DATA, shortStreetName } from "@/lib/streets";
 import type {
+  AiQueueJob,
+  AiQueueResponse,
   BathtubStatus,
   BedStatus,
   FlatFilters,
@@ -26,6 +29,14 @@ import type {
   WashingMachineStatus,
 } from "@/types/flat";
 
+interface MemoryRecheckJob {
+  id: number;
+  listingId: string;
+  status: Exclude<RecheckStatus, "idle">;
+  requestedAt: string;
+  processedAt: string | null;
+}
+
 interface StreetOverrideEntry {
   shortName: string;
   fullName: string;
@@ -36,6 +47,8 @@ interface StreetOverrideEntry {
 interface MemoryStore {
   listings: FlatListing[];
   streetOverrides: Map<string, StreetOverrideEntry>;
+  recheckJobs: MemoryRecheckJob[];
+  nextRecheckId: number;
 }
 
 const DB_CACHE_TTL_MS = 10_000;
@@ -61,10 +74,16 @@ function getMemoryStore(): MemoryStore {
         photos: [...item.photos],
       })),
       streetOverrides: new Map(),
+      recheckJobs: [],
+      nextRecheckId: 1,
     };
   }
   if (!globalForStore.__flatMemoryStore.streetOverrides) {
     globalForStore.__flatMemoryStore.streetOverrides = new Map();
+  }
+  if (!globalForStore.__flatMemoryStore.recheckJobs) {
+    globalForStore.__flatMemoryStore.recheckJobs = [];
+    globalForStore.__flatMemoryStore.nextRecheckId = 1;
   }
   return globalForStore.__flatMemoryStore;
 }
@@ -450,9 +469,24 @@ export async function requestRecheck(id: string): Promise<boolean> {
     const store = getMemoryStore();
     const target = store.listings.find((item) => item.id === id);
     if (!target) return false;
-    target.recheckRequested = true;
-    target.recheckStatus = "pending";
-    target.recheckRequestedAt = new Date().toISOString();
+    const existingActive = store.recheckJobs.find(
+      (j) =>
+        j.listingId === id &&
+        (j.status === "pending" || j.status === "processing")
+    );
+    if (!existingActive) {
+      const now = new Date().toISOString();
+      store.recheckJobs.push({
+        id: store.nextRecheckId++,
+        listingId: id,
+        status: "pending",
+        requestedAt: now,
+        processedAt: null,
+      });
+      target.recheckRequested = true;
+      target.recheckStatus = "pending";
+      target.recheckRequestedAt = now;
+    }
     return true;
   }
 
@@ -463,13 +497,253 @@ export async function requestRecheck(id: string): Promise<boolean> {
     .limit(1);
   if (!row) return false;
 
-  await db.insert(recheckQueue).values({
-    listingId: id,
-    status: "pending",
-    requestedAt: new Date(),
-  });
-  invalidateDbCache();
+  const existingActive = await db
+    .select({ id: recheckQueue.id })
+    .from(recheckQueue)
+    .where(
+      and(
+        eq(recheckQueue.listingId, id),
+        inArray(recheckQueue.status, ["pending", "processing"])
+      )
+    )
+    .limit(1);
+
+  if (existingActive.length === 0) {
+    await db.insert(recheckQueue).values({
+      listingId: id,
+      status: "pending",
+      requestedAt: new Date(),
+    });
+    invalidateDbCache();
+  }
   return true;
+}
+
+export async function enqueueBatchRecheck(ids: string[]): Promise<number> {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean))).slice(0, 20);
+  if (uniqueIds.length === 0) return 0;
+
+  const db = getDb();
+  if (!db) {
+    const store = getMemoryStore();
+    let queued = 0;
+    for (const id of uniqueIds) {
+      const target = store.listings.find((item) => item.id === id);
+      if (!target) continue;
+      const alreadyActive = store.recheckJobs.some(
+        (j) =>
+          j.listingId === id &&
+          (j.status === "pending" || j.status === "processing")
+      );
+      if (alreadyActive) continue;
+      const now = new Date().toISOString();
+      store.recheckJobs.push({
+        id: store.nextRecheckId++,
+        listingId: id,
+        status: "pending",
+        requestedAt: now,
+        processedAt: null,
+      });
+      target.recheckRequested = true;
+      target.recheckStatus = "pending";
+      target.recheckRequestedAt = now;
+      queued += 1;
+    }
+    return queued;
+  }
+
+  const [existingListings, activeRows] = await Promise.all([
+    db
+      .select({ id: listings.id })
+      .from(listings)
+      .where(inArray(listings.id, uniqueIds)),
+    db
+      .select({ listingId: recheckQueue.listingId })
+      .from(recheckQueue)
+      .where(
+        and(
+          inArray(recheckQueue.listingId, uniqueIds),
+          inArray(recheckQueue.status, ["pending", "processing"])
+        )
+      ),
+  ]);
+
+  const validSet = new Set(existingListings.map((r) => r.id));
+  const activeSet = new Set(activeRows.map((r) => r.listingId));
+  const toInsert = uniqueIds.filter((id) => validSet.has(id) && !activeSet.has(id));
+
+  if (toInsert.length === 0) return 0;
+
+  const now = new Date();
+  await db.insert(recheckQueue).values(
+    toInsert.map((listingId) => ({
+      listingId,
+      status: "pending",
+      requestedAt: now,
+    }))
+  );
+  invalidateDbCache();
+  return toInsert.length;
+}
+
+export async function cancelRecheck(listingId: string): Promise<boolean> {
+  const db = getDb();
+  if (!db) {
+    const store = getMemoryStore();
+    const before = store.recheckJobs.length;
+    store.recheckJobs = store.recheckJobs.filter(
+      (j) => !(j.listingId === listingId && j.status === "pending")
+    );
+    const target = store.listings.find((item) => item.id === listingId);
+    if (target && target.recheckStatus === "pending") {
+      target.recheckRequested = false;
+      target.recheckStatus = "idle";
+      target.recheckRequestedAt = null;
+    }
+    return store.recheckJobs.length < before;
+  }
+
+  const deleted = await db
+    .delete(recheckQueue)
+    .where(
+      and(
+        eq(recheckQueue.listingId, listingId),
+        eq(recheckQueue.status, "pending")
+      )
+    )
+    .returning({ id: recheckQueue.id });
+
+  if (deleted.length > 0) {
+    invalidateDbCache();
+    return true;
+  }
+  return false;
+}
+
+function normalizeQueueStatus(
+  status: string
+): Exclude<RecheckStatus, "idle"> {
+  if (
+    status === "pending" ||
+    status === "processing" ||
+    status === "done" ||
+    status === "failed"
+  ) {
+    return status;
+  }
+  return "pending";
+}
+
+export async function getAiQueuePendingCount(): Promise<number> {
+  const db = getDb();
+  if (!db) {
+    return getMemoryStore().recheckJobs.filter(
+      (j) => j.status === "pending" || j.status === "processing"
+    ).length;
+  }
+
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(recheckQueue)
+    .where(inArray(recheckQueue.status, ["pending", "processing"]));
+
+  return row?.count ?? 0;
+}
+
+export async function getAiQueue(): Promise<AiQueueResponse> {
+  const db = getDb();
+  const allListings = db ? await loadAllFromDb(db) : getMemoryStore().listings;
+  const listingById = new Map(allListings.map((item) => [item.id, item]));
+
+  const rawJobs: MemoryRecheckJob[] = db
+    ? (
+        await db
+          .select()
+          .from(recheckQueue)
+          .orderBy(desc(recheckQueue.requestedAt))
+          .limit(200)
+      ).map((r) => ({
+        id: r.id,
+        listingId: r.listingId,
+        status: normalizeQueueStatus(r.status),
+        requestedAt: r.requestedAt.toISOString(),
+        processedAt: r.processedAt ? r.processedAt.toISOString() : null,
+      }))
+    : [...getMemoryStore().recheckJobs];
+
+  const active: AiQueueJob[] = [];
+  const history: AiQueueJob[] = [];
+  let pendingCount = 0;
+  let processingCount = 0;
+  let doneCount = 0;
+  let failedCount = 0;
+
+  for (const job of rawJobs) {
+    const listing = listingById.get(job.listingId);
+    if (!listing) continue;
+    const entry: AiQueueJob = {
+      id: job.id,
+      listingId: job.listingId,
+      status: job.status,
+      requestedAt: job.requestedAt,
+      processedAt: job.processedAt,
+      listing,
+    };
+    if (job.status === "pending" || job.status === "processing") {
+      if (job.status === "pending") pendingCount += 1;
+      else processingCount += 1;
+      active.push(entry);
+    } else {
+      if (job.status === "done") doneCount += 1;
+      else failedCount += 1;
+      history.push(entry);
+    }
+  }
+
+  active.sort((a, b) => {
+    if (a.status !== b.status) {
+      return a.status === "processing" ? -1 : 1;
+    }
+    return Date.parse(a.requestedAt) - Date.parse(b.requestedAt);
+  });
+
+  history.sort((a, b) => {
+    const ta = Date.parse(a.processedAt ?? a.requestedAt);
+    const tb = Date.parse(b.processedAt ?? b.requestedAt);
+    return tb - ta;
+  });
+
+  const activeListingIds = new Set(active.map((j) => j.listingId));
+  const visibleListings = allListings.filter((item) => item.status !== "hidden");
+  let checkedListings = 0;
+  const uncheckedCandidates: FlatListing[] = [];
+
+  for (const flat of visibleListings) {
+    if (isGeminiChecked(flat)) {
+      checkedListings += 1;
+    } else if (!activeListingIds.has(flat.id)) {
+      uncheckedCandidates.push(flat);
+    }
+  }
+
+  uncheckedCandidates.sort(
+    (a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt)
+  );
+
+  return {
+    active,
+    history: history.slice(0, 30),
+    unchecked: uncheckedCandidates.slice(0, 20),
+    stats: {
+      pending: pendingCount,
+      processing: processingCount,
+      done: doneCount,
+      failed: failedCount,
+      checkedListings,
+      uncheckedListings: visibleListings.length - checkedListings,
+      totalListings: visibleListings.length,
+    },
+  };
 }
 
 export async function getQueue(): Promise<{ items: FlatListing[]; unreadCount: number }> {

@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { parseFlatFiltersFromSearchParams } from "../filter-params";
 import { inZone, shortStreetName } from "../streets";
+import {
+  cancelRecheck,
+  enqueueBatchRecheck,
+  getAiQueue,
+  getAiQueuePendingCount,
+  queryFlats,
+  requestRecheck,
+} from "../store";
 
 describe("streets helpers", () => {
   test("shortStreetName strips prefix or suffix", () => {
@@ -35,5 +43,26 @@ describe("parseFlatFiltersFromSearchParams", () => {
     const sp = new URLSearchParams("bounds=23.99,bad,24.02,49.84");
     const parsed = parseFlatFiltersFromSearchParams(sp);
     expect(parsed.bounds).toBeUndefined();
+  });
+});
+
+describe("AI recheck queue (memory store)", () => {
+  test("enqueues, dedupes, lists, and cancels pending jobs", async () => {
+    const flats = await queryFlats();
+    expect(flats.length).toBeGreaterThanOrEqual(2);
+    const [first, second] = flats;
+
+    expect(await requestRecheck(first.id)).toBe(true);
+    expect(await requestRecheck(first.id)).toBe(true);
+    expect(await enqueueBatchRecheck([first.id, second.id])).toBe(1);
+
+    const queue = await getAiQueue();
+    expect(queue.active.length).toBe(2);
+    expect(queue.stats.pending).toBe(2);
+    expect(await getAiQueuePendingCount()).toBe(2);
+
+    expect(await cancelRecheck(first.id)).toBe(true);
+    expect(await cancelRecheck(second.id)).toBe(true);
+    expect(await getAiQueuePendingCount()).toBe(0);
   });
 });

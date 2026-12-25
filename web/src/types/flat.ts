@@ -112,3 +112,29 @@ export interface StreetStat {
   medianPriceUah: number | null;
   avgScore: number | null;
 }
+
+export interface AiQueueJob {
+  id: number;
+  listingId: string;
+  status: Exclude<RecheckStatus, "idle">;
+  requestedAt: string;
+  processedAt: string | null;
+  listing: FlatListing;
+}
+
+export interface AiQueueStats {
+  pending: number;
+  processing: number;
+  done: number;
+  failed: number;
+  checkedListings: number;
+  uncheckedListings: number;
+  totalListings: number;
+}
+
+export interface AiQueueResponse {
+  active: AiQueueJob[];
+  history: AiQueueJob[];
+  unchecked: FlatListing[];
+  stats: AiQueueStats;
+}

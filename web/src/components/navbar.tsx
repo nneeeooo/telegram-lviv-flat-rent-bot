@@ -8,7 +8,8 @@ import {
   BarChart3,
   Building2,
   Heart,
-  Inbox,
+  Home,
+  Layers,
   LogIn,
   LogOut,
   MapPin,
@@ -26,10 +27,11 @@ import {
 } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
+import { GeminiIcon } from "@/components/flats/gemini-badge";
 
 const NAV_ITEMS = [
   { href: "/", label: "Пошук", icon: Building2 },
-  { href: "/queue", label: "Черга", icon: Inbox, showUnread: true },
+  { href: "/queue", label: "Черга AI", icon: Layers, showQueueBadges: true },
   { href: "/saved", label: "Збережені", icon: Heart },
   { href: "/streets", label: "Вулиці", icon: MapPin },
   { href: "/analysis", label: "Аналіз", icon: BarChart3 },
@@ -89,6 +91,7 @@ export const Navbar = React.memo(function Navbar() {
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["flats"] });
       queryClient.invalidateQueries({ queryKey: ["queue"] });
+      queryClient.invalidateQueries({ queryKey: ["ai-queue"] });
       queryClient.invalidateQueries({ queryKey: ["queue-count"] });
       queryClient.invalidateQueries({ queryKey: ["analysis"] });
       queryClient.invalidateQueries({ queryKey: ["streets"] });
@@ -97,15 +100,18 @@ export const Navbar = React.memo(function Navbar() {
     },
   });
 
-  const { data: queueData } = useQuery<{ unreadCount?: number }>({
+  const { data: queueData } = useQuery<{
+    unreadCount?: number;
+    aiPendingCount?: number;
+  }>({
     queryKey: ["queue-count"],
     enabled: !isLoginPage,
     queryFn: async () => {
       const res = await fetch("/api/queue?countOnly=1");
-      if (!res.ok) return { unreadCount: 0 };
+      if (!res.ok) return { unreadCount: 0, aiPendingCount: 0 };
       return res.json();
     },
-    refetchInterval: 30_000,
+    refetchInterval: 20_000,
   });
 
   const { data: authData } = useQuery<AuthMeResponse>({
@@ -124,21 +130,25 @@ export const Navbar = React.memo(function Navbar() {
   }
 
   const unreadCount = queueData?.unreadCount ?? 0;
+  const aiPendingCount = queueData?.aiPendingCount ?? 0;
   const user = authData?.authenticated ? authData.user : null;
   const initials = getInitials(user?.name, user?.email);
 
   return (
-    <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-      <div className="mx-auto flex h-12 max-w-[1600px] items-center justify-between gap-2 px-4">
-        <div className="flex min-w-0 items-center gap-4">
-          <Link href="/" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
-              L
+    <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur-md">
+      <div className="mx-auto flex h-13 max-w-[1600px] items-center justify-between gap-3 px-4">
+        <div className="flex min-w-0 items-center gap-5">
+          <Link
+            href="/"
+            className="flex shrink-0 items-center gap-2 font-semibold tracking-tight text-foreground"
+          >
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-foreground text-background shadow-xs">
+              <Home className="h-3.5 w-3.5" />
             </span>
             <span className="hidden text-sm sm:inline">Lviv Flats</span>
           </Link>
 
-          <nav className="flex items-center gap-0.5 overflow-x-auto">
+          <nav className="flex items-center gap-1 overflow-x-auto">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active =
@@ -148,21 +158,24 @@ export const Navbar = React.memo(function Navbar() {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:text-sm",
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors sm:text-[13px]",
                     active
-                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                      ? "bg-accent text-foreground font-semibold"
+                      : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                   )}
                 >
                   <Icon className="h-3.5 w-3.5" />
                   <span className="hidden md:inline">{item.label}</span>
-                  {item.showUnread && unreadCount > 0 && (
-                    <Badge
-                      variant={active ? "secondary" : "destructive"}
-                      className="ml-0.5 h-4 min-w-4 px-1 text-[10px]"
-                    >
+                  {item.showQueueBadges && aiPendingCount > 0 && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-indigo-500/15 px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-indigo-600 dark:text-indigo-300">
+                      <GeminiIcon className="h-2.5 w-2.5" />
+                      {aiPendingCount}
+                    </span>
+                  )}
+                  {item.showQueueBadges && unreadCount > 0 && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500/15 px-1 text-[10px] font-semibold tabular-nums text-rose-600 dark:text-rose-300">
                       {unreadCount}
-                    </Badge>
+                    </span>
                   )}
                 </Link>
               );
@@ -178,19 +191,19 @@ export const Navbar = React.memo(function Navbar() {
                   <button
                     type="button"
                     aria-label="Меню акаунту"
-                    className="relative flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border bg-zinc-900 text-[11px] font-semibold text-white transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-zinc-100 dark:text-zinc-900"
+                    className="relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-foreground text-[11px] font-semibold text-background transition-all hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 }
               >
                 <span>{initials}</span>
                 {syncMutation.isPending && (
-                  <span className="absolute -right-0.5 -bottom-0.5 h-2 w-2 animate-ping rounded-full bg-emerald-500" />
+                  <span className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-emerald-500" />
                 )}
               </PopoverTrigger>
 
               <PopoverContent align="end" className="w-64 p-1.5">
                 <div className="flex items-center gap-2.5 px-2.5 py-2">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-xs font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background">
                     {initials}
                   </div>
                   <div className="min-w-0 flex-1">

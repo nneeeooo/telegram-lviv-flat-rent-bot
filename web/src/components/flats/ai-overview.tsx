@@ -1,6 +1,15 @@
 "use client";
 
-import { Check, Clock, Loader2, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import {
+  ArrowUpRight,
+  Check,
+  Clock,
+  HelpCircle,
+  Loader2,
+  RefreshCw,
+  X,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { FlatListing } from "@/types/flat";
 import { Badge } from "@/components/ui/badge";
@@ -24,10 +33,10 @@ interface AiOverviewProps {
 
 const TONE_CLASS: Record<"positive" | "negative" | "neutral", string> = {
   positive:
-    "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300",
+    "border-emerald-200/80 bg-emerald-50/80 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-300",
   negative:
-    "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300",
-  neutral: "border-border bg-muted/60 text-muted-foreground",
+    "border-rose-200/80 bg-rose-50/80 text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/35 dark:text-rose-300",
+  neutral: "border-border/70 bg-muted/50 text-muted-foreground",
 };
 
 type StepState = "done" | "active" | "pending";
@@ -75,11 +84,18 @@ export function AiOverview({
   ];
 
   return (
-    <div className={cn("flex flex-col gap-4 rounded-xl border bg-card p-4", className)}>
+    <div
+      className={cn(
+        "flex flex-col gap-4 rounded-xl border border-border/70 bg-card p-4",
+        className
+      )}
+    >
       {/* Rating header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Badge className={cn("text-xs", scoreMeta.badgeClass)}>{scoreMeta.label}</Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge className={cn("text-xs tabular-nums", scoreMeta.badgeClass)}>
+            {scoreMeta.label}
+          </Badge>
           {checked ? (
             <GeminiBadge />
           ) : isQueued ? (
@@ -89,9 +105,11 @@ export function AiOverview({
               Очікує Gemini
             </Badge>
           )}
-          <Badge variant="secondary" className="text-xs">
-            {REMONT_LABELS[flat.remont]}
-          </Badge>
+          {flat.remont !== "unknown" && (
+            <Badge variant="secondary" className="text-xs">
+              {REMONT_LABELS[flat.remont]}
+            </Badge>
+          )}
         </div>
 
         <Button
@@ -117,18 +135,29 @@ export function AiOverview({
       </div>
 
       {/* 4-Stage Visual Pipeline Progress */}
-      <div className="space-y-2 rounded-lg border bg-muted/25 p-3">
-        <div className="flex items-center justify-between text-[11px]">
+      <div className="space-y-2 rounded-lg border border-border/60 bg-muted/30 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="font-medium text-muted-foreground">
             {checked
               ? "Повний AI аналіз завершено"
               : isProcessing
                 ? "Gemini аналізує фото та текст..."
                 : isQueued
-                  ? "У послідовній черзі agy-runner (ліміт 20/10 хв)"
+                  ? "У черзі Gemini AI"
                   : "Поки лише базовий парсинг тексту"}
           </span>
-          <span className="font-semibold tabular-nums">{progressPct}%</span>
+          <div className="flex items-center gap-2">
+            {isQueued && (
+              <Link
+                href="/queue?tab=ai"
+                className="inline-flex items-center gap-0.5 font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                Черга AI
+                <ArrowUpRight className="h-3 w-3" />
+              </Link>
+            )}
+            <span className="font-semibold tabular-nums">{progressPct}%</span>
+          </div>
         </div>
 
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -146,7 +175,7 @@ export function AiOverview({
             <div
               key={step.label}
               className={cn(
-                "flex items-center gap-1 rounded px-1.5 py-1 text-[11px]",
+                "flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px]",
                 step.state === "done" &&
                   "bg-emerald-500/10 font-medium text-emerald-700 dark:text-emerald-300",
                 step.state === "active" &&
@@ -170,13 +199,22 @@ export function AiOverview({
       {/* Amenity pills */}
       <div className="flex flex-wrap gap-1.5">
         {[bed, bathtub, washer].map((item) => (
-          <Badge
+          <span
             key={item.label}
-            variant="outline"
-            className={cn("h-6 rounded-md px-2 text-xs font-normal", TONE_CLASS[item.tone])}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium",
+              TONE_CLASS[item.tone]
+            )}
           >
-            {item.label}
-          </Badge>
+            {item.tone === "positive" ? (
+              <Check className="h-3 w-3 shrink-0" />
+            ) : item.tone === "negative" ? (
+              <X className="h-3 w-3 shrink-0" />
+            ) : (
+              <HelpCircle className="h-3 w-3 shrink-0 opacity-70" />
+            )}
+            <span>{item.label}</span>
+          </span>
         ))}
       </div>
 
@@ -188,21 +226,28 @@ export function AiOverview({
             className={cn(
               "flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs",
               room.ok
-                ? "border-emerald-200 bg-emerald-50/60 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200"
-                : "border-border bg-muted/40 text-muted-foreground"
+                ? "border-emerald-200/80 bg-emerald-50/60 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200"
+                : "border-border/70 bg-muted/40 text-muted-foreground"
             )}
           >
             <span>{room.label}</span>
-            <span>{room.ok ? "✓" : "—"}</span>
+            {room.ok ? (
+              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <span className="text-muted-foreground/60">—</span>
+            )}
           </div>
         ))}
       </div>
 
       {/* Gemini notes */}
       <div className="space-y-1.5">
-        <div className="text-xs font-semibold text-foreground">🤖 Gemini каже:</div>
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <GeminiIcon className="h-3.5 w-3.5" />
+          <span>Висновок Gemini</span>
+        </div>
         {flat.geminiNotes.length > 0 ? (
-          <ol className="list-decimal space-y-1 pl-4 text-sm text-foreground/90">
+          <ol className="list-decimal space-y-1 pl-4 text-sm leading-relaxed text-foreground/90">
             {flat.geminiNotes.map((note, idx) => (
               <li key={idx}>{note}</li>
             ))}
@@ -218,11 +263,17 @@ export function AiOverview({
 
       {/* Missing fields */}
       {flat.missingFields.length > 0 && (
-        <div className="space-y-1 border-t pt-3">
-          <div className="text-xs font-medium text-muted-foreground">❔ не вказано:</div>
+        <div className="space-y-1.5 border-t border-border/60 pt-3">
+          <div className="text-xs font-medium text-muted-foreground">
+            Не вказано в оголошенні
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {flat.missingFields.map((field) => (
-              <Badge key={field} variant="outline" className="text-xs font-normal text-muted-foreground">
+              <Badge
+                key={field}
+                variant="outline"
+                className="text-xs font-normal text-muted-foreground"
+              >
                 {field}
               </Badge>
             ))}
