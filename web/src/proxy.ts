@@ -13,6 +13,7 @@ const PUBLIC_PREFIXES = [
   "/api/ingest",
   "/api/sync/",
   "/_next/",
+  "/logos/",
   "/maplibre-gl-",
   "/favicon.ico",
 ];
