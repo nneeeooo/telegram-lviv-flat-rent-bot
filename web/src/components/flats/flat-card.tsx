@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AlertTriangle, EyeOff, Heart, ImageOff } from "lucide-react";
+import { AlertTriangle, EyeOff, Heart, ImageOff, Phone } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { FlatListing, FlatStatus } from "@/types/flat";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import {
   formatFlatPrices,
   formatMoney,
   formatPublishedDate,
+  formatRelativeDate,
   getCardThumbUrl,
   getScoreMeta,
   getSourceLabel,
@@ -32,6 +33,7 @@ export interface FlatCardProps {
   flat: FlatListing;
   currency?: "UAH" | "USD";
   selected?: boolean;
+  medianPricePerSqm?: number | null;
   onSelect?: (flat: FlatListing) => void;
   onHover?: (id: string | null) => void;
   onStatusChange?: (id: string, nextStatus: FlatStatus) => void;
@@ -44,6 +46,7 @@ export const FlatCard = React.memo(function FlatCard({
   flat,
   currency = "UAH",
   selected = false,
+  medianPricePerSqm = null,
   onSelect,
   onHover,
   onStatusChange,
@@ -65,6 +68,13 @@ export const FlatCard = React.memo(function FlatCard({
     flat.area != null && flat.area > 0 && flat.priceUah > 0
       ? Math.round(flat.priceUah / flat.area)
       : null;
+  const isGoodValue =
+    pricePerSqm != null &&
+    medianPricePerSqm != null &&
+    medianPricePerSqm > 0 &&
+    !flat.internetPhoto &&
+    !flat.newAccount &&
+    pricePerSqm <= medianPricePerSqm * 0.85;
 
   const safeSlide =
     photos.length > 0 ? Math.min(currentSlide, photos.length - 1) : 0;
@@ -331,16 +341,33 @@ export const FlatCard = React.memo(function FlatCard({
                   </span>
                 )}
             </div>
-            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-              {formatPublishedDate(flat.publishedAt)}
+            <span
+              title={formatPublishedDate(flat.publishedAt)}
+              className="inline-flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground"
+            >
+              {flat.status === "new" && (
+                <span
+                  aria-label="Нове"
+                  title="Нове оголошення"
+                  className="h-1.5 w-1.5 rounded-full bg-sky-500"
+                />
+              )}
+              <span>{formatRelativeDate(flat.publishedAt)}</span>
             </span>
           </div>
-          <div className="text-xs tabular-nums text-muted-foreground">
-            {secondary}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+            <span>{secondary}</span>
             {pricePerSqm != null && (
               <span className="text-muted-foreground/75">
-                {" · "}
-                {formatMoney(pricePerSqm, "UAH")}/м²
+                · {formatMoney(pricePerSqm, "UAH")}/м²
+              </span>
+            )}
+            {isGoodValue && (
+              <span
+                title={`Нижче медіани ринку (${formatMoney(medianPricePerSqm!, "UAH")}/м²)`}
+                className="rounded-full bg-emerald-500/12 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+              >
+                Вигідно/м²
               </span>
             )}
           </div>
@@ -386,6 +413,15 @@ export const FlatCard = React.memo(function FlatCard({
                   Власник
                 </span>
               </>
+            )}
+            {flat.phone && (
+              <span
+                title={`Телефон: ${flat.phone}`}
+                aria-label="Є номер телефону"
+                className="inline-flex shrink-0 items-center text-muted-foreground/70"
+              >
+                <Phone className="h-3 w-3" />
+              </span>
             )}
           </div>
 

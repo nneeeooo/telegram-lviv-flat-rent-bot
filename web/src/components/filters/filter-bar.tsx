@@ -5,6 +5,9 @@ import Link from "next/link";
 import {
   BarChart3Icon,
   ChevronDownIcon,
+  Columns2Icon,
+  LayoutGridIcon,
+  MapIcon,
   MapPinIcon,
   RotateCcwIcon,
   SearchIcon,
@@ -50,6 +53,7 @@ import { Switch } from "@/components/ui/switch";
 import { ALL_STREETS, shortStreetName } from "@/lib/streets";
 import { cn } from "@/lib/utils";
 import { SourceLogo } from "@/components/flats/source-badge";
+import { SavedSearches } from "@/components/filters/saved-searches";
 import {
   LVIV_DISTRICTS,
   type FlatFilters,
@@ -61,6 +65,8 @@ import {
   type StreetStat,
 } from "@/types/flat";
 
+export type ExploreViewMode = "split" | "list" | "map";
+
 export interface FilterBarProps {
   filters: FlatFilters;
   setFilters: (patch: Partial<FlatFilters>) => void;
@@ -70,6 +76,8 @@ export interface FilterBarProps {
   isLoading?: boolean;
   analysisHref?: string;
   streets?: StreetStat[];
+  viewMode?: ExploreViewMode;
+  onViewModeChange?: (mode: ExploreViewMode) => void;
 }
 
 const ROOM_OPTIONS: { label: string; value: number }[] = [
@@ -249,6 +257,8 @@ export function FilterBar({
   isLoading,
   analysisHref,
   streets: liveStreets,
+  viewMode,
+  onViewModeChange,
 }: FilterBarProps) {
   const [districtsOpen, setDistrictsOpen] = useState(false);
   const [streetsOpen, setStreetsOpen] = useState(false);
@@ -1276,6 +1286,36 @@ export function FilterBar({
             </SelectContent>
           </Select>
 
+          <SavedSearches
+            filters={filters}
+            activeFilterCount={activeFilterCount}
+            onApplyPreset={(preset) => {
+              setFilters({
+                q: undefined,
+                districts: [],
+                streets: [],
+                minPrice: undefined,
+                maxPrice: undefined,
+                currency: "UAH",
+                rooms: [],
+                sources: [],
+                remonts: [],
+                minScore: undefined,
+                heating: "any",
+                seller: "any",
+                onlyDoubleBed: false,
+                onlyBathtub: false,
+                onlyInZone: false,
+                hideScam: false,
+                hideHidden: true,
+                status: "all",
+                sort: "newest",
+                bounds: null,
+                ...preset,
+              });
+            }}
+          />
+
           <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
             <SheetTrigger
               render={
@@ -1701,7 +1741,7 @@ export function FilterBar({
           )}
         </div>
 
-        {(typeof totalCount === "number" || analysisHref) && (
+        {(typeof totalCount === "number" || analysisHref || onViewModeChange) && (
           <div className="flex shrink-0 items-center justify-between gap-2.5 text-xs text-muted-foreground sm:justify-end">
             <span className="tabular-nums">
               {isLoading
@@ -1716,6 +1756,41 @@ export function FilterBar({
                 <BarChart3Icon className="size-3.5" />
                 <span>Аналіз</span>
               </Link>
+            )}
+            {onViewModeChange && viewMode && (
+              <div
+                role="group"
+                aria-label="Режим відображення"
+                className="hidden items-center rounded-lg border border-border/70 bg-muted/45 p-0.5 lg:inline-flex"
+              >
+                {(
+                  [
+                    { value: "list", label: "Тільки список", Icon: LayoutGridIcon },
+                    { value: "split", label: "Список і карта", Icon: Columns2Icon },
+                    { value: "map", label: "Широка карта", Icon: MapIcon },
+                  ] as const
+                ).map(({ value, label, Icon }) => {
+                  const active = viewMode === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      title={label}
+                      aria-label={label}
+                      aria-pressed={active}
+                      onClick={() => onViewModeChange(value)}
+                      className={cn(
+                        "inline-flex h-6 w-7 cursor-pointer items-center justify-center rounded-md transition-colors",
+                        active
+                          ? "bg-card text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      <Icon className="size-3.5" />
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
         )}

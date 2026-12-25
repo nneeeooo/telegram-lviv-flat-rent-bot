@@ -22,9 +22,10 @@ import {
 import { cn } from "@/lib/utils";
 import type { FlatListing, FlatStatus, StreetStat, StreetTier } from "@/types/flat";
 import { useFlatFilters } from "@/hooks/use-flat-filters";
-import { FilterBar } from "@/components/filters/filter-bar";
+import { FilterBar, type ExploreViewMode } from "@/components/filters/filter-bar";
 import { FlatCard } from "@/components/flats/flat-card";
 import { FlatDetailSheet } from "@/components/flats/flat-detail-sheet";
+import { useToast } from "@/components/toast-provider";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -42,6 +43,7 @@ type MobileTab = "list" | "map";
 
 function ExploreContent() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const { filters, setFilters, resetFilters, activeFilterCount, toQueryString } =
     useFlatFilters();
 
@@ -49,10 +51,31 @@ function ExploreContent() {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [mobileTab, setMobileTab] = React.useState<MobileTab>("list");
+  const [viewMode, setViewMode] = React.useState<ExploreViewMode>("split");
   const [feedbackError, setFeedbackError] = React.useState<string | null>(null);
   const feedbackTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+
+  React.useEffect(() => {
+    try {
+      const saved = localStorage.getItem("flats-explore-view");
+      if (saved === "split" || saved === "list" || saved === "map") {
+        queueMicrotask(() => setViewMode(saved));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleViewModeChange = React.useCallback((next: ExploreViewMode) => {
+    setViewMode(next);
+    try {
+      localStorage.setItem("flats-explore-view", next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   React.useEffect(() => {
     return () => {
@@ -144,6 +167,18 @@ function ExploreContent() {
 
   const selectedFlat = selectedIndex >= 0 ? listings[selectedIndex] : null;
 
+  const selectionMedianPricePerSqm = React.useMemo(() => {
+    const values = listings
+      .filter((f) => f.area != null && f.area > 0 && f.priceUah > 0)
+      .map((f) => Math.round(f.priceUah / f.area!))
+      .sort((a, b) => a - b);
+    if (values.length < 4) return null;
+    const mid = Math.floor(values.length / 2);
+    return values.length % 2 === 1
+      ? values[mid]
+      : Math.round((values[mid - 1] + values[mid]) / 2);
+  }, [listings]);
+
   const scrollCardIntoView = React.useCallback((id: string) => {
     if (typeof document === "undefined") return;
     const escaped = id.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -215,39 +250,99 @@ function ExploreContent() {
     },
   });
 
-  const handleSelectFlat = React.useCallback((flat: FlatListing) => {
-    setSelectedId(flat.id);
-    setSheetOpen(true);
-  }, []);
+  const markViewedIfNew = React.useCallback(
+    (flat: FlatListing | undefined) => {
+      if (!flat || flat.status !== "new") return;
+      updateMutation.mutate({ id: flat.id, patch: { status: "viewed" } });
+    },
+    [updateMutation]
+  );
+
+  const handleSelectFlat = React.useCallback(
+    (flat: FlatListing) => {
+      setSelectedId(flat.id);
+      setSheetOpen(true);
+      markViewedIfNew(flat);
+    },
+    [markViewedIfNew]
+  );
 
   const handleSelectFromMap = React.useCallback(
     (flat: FlatListing) => {
       setSelectedId(flat.id);
       setSheetOpen(true);
       scrollCardIntoView(flat.id);
+      markViewedIfNew(flat);
     },
-    [scrollCardIntoView]
+    [scrollCardIntoView, markViewedIfNew]
   );
 
   const handleStatusChange = React.useCallback(
     (id: string, nextStatus: FlatStatus) => {
-      updateMutation.mutate({ id, patch: { status: nextStatus } });
+      const target = listings.find((f) => f.id === id);
+      const prevStatus = target?.status ?? "viewed";
+      const label = target?.street || target?.title || "Квартиру";
+      updateMutation.mutate(
+        { id, patch: { status: nextStatus } },
+        {
+          onSuccess: () => {
+            if (nextStatus === "hidden") {
+              toast({
+                title: "Квартиру приховано",
+                description: label,
+                action: {
+                  label: "Скасувати",
+                  onClick: () =>
+                    updateMutation.mutate({
+                      id,
+                      patch: { status: prevStatus },
+                    }),
+                },
+              });
+            } else if (nextStatus === "saved") {
+              toast({
+                tone: "success",
+                title: "Збережено у вибране",
+                description: label,
+                href: { label: "Збережені", to: "/saved" },
+              });
+            }
+          },
+        }
+      );
     },
-    [updateMutation]
+    [listings, toast, updateMutation]
   );
 
   const handleUpdateFlat = React.useCallback(
     async (id: string, patch: { status?: FlatStatus; userNote?: string }) => {
+      const target = listings.find((f) => f.id === id);
+      const prevStatus = target?.status ?? "viewed";
       await updateMutation.mutateAsync({ id, patch });
+      if (patch.status === "hidden") {
+        toast({
+          title: "Квартиру приховано",
+          action: {
+            label: "Скасувати",
+            onClick: () =>
+              updateMutation.mutate({ id, patch: { status: prevStatus } }),
+          },
+        });
+      }
     },
-    [updateMutation]
+    [listings, toast, updateMutation]
   );
 
   const handleRecheck = React.useCallback(
     async (id: string) => {
       await recheckMutation.mutateAsync(id);
+      toast({
+        tone: "success",
+        title: "Додано в чергу Gemini AI",
+        href: { label: "Черга AI", to: "/queue?tab=ai" },
+      });
     },
-    [recheckMutation]
+    [recheckMutation, toast]
   );
 
   const hasLocationFilters = Boolean(
@@ -398,6 +493,7 @@ function ExploreContent() {
         <div
           className={cn(
             "grid grid-cols-1 gap-4 transition-opacity duration-150 md:grid-cols-2",
+            viewMode === "list" && "lg:grid-cols-3 xl:grid-cols-4",
             isPlaceholderData && "opacity-65"
           )}
         >
@@ -407,6 +503,7 @@ function ExploreContent() {
               flat={flat}
               currency={currency}
               selected={flat.id === selectedId || flat.id === hoveredId}
+              medianPricePerSqm={selectionMedianPricePerSqm}
               onSelect={handleSelectFlat}
               onHover={setHoveredId}
               onStatusChange={handleStatusChange}
@@ -483,6 +580,8 @@ function ExploreContent() {
           isLoading={isLoading}
           analysisHref={queryString ? `/analysis?${queryString}` : "/analysis"}
           streets={streetsData?.streets}
+          viewMode={viewMode}
+          onViewModeChange={handleViewModeChange}
         />
 
         {feedbackError && (
@@ -506,13 +605,23 @@ function ExploreContent() {
         )}
       </div>
 
-      {/* Desktop split layout */}
-      <div className="hidden gap-4 p-4 lg:grid lg:grid-cols-[1fr_46%]">
-        <div>{listPanel}</div>
-        <div className="sticky top-[8.75rem] h-[calc(100vh-9.75rem)] overflow-hidden rounded-2xl border border-border/70 shadow-xs">
-          {mapNode("h-full w-full")}
+      {/* Desktop layout: Split / List-only / Wide-map */}
+      {viewMode === "list" ? (
+        <div className="hidden p-4 lg:block">{listPanel}</div>
+      ) : viewMode === "map" ? (
+        <div className="hidden p-4 lg:block">
+          <div className="h-[calc(100vh-9.75rem)] overflow-hidden rounded-2xl border border-border/70 shadow-xs">
+            {mapNode("h-full w-full")}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="hidden gap-4 p-4 lg:grid lg:grid-cols-[1fr_46%]">
+          <div>{listPanel}</div>
+          <div className="sticky top-[8.75rem] h-[calc(100vh-9.75rem)] overflow-hidden rounded-2xl border border-border/70 shadow-xs">
+            {mapNode("h-full w-full")}
+          </div>
+        </div>
+      )}
 
       {/* Mobile Tabs (List / Map) */}
       <div className="p-4 pb-20 lg:hidden">
@@ -592,18 +701,20 @@ function ExploreContent() {
         onPrevFlat={
           selectedIndex > 0
             ? () => {
-                const prevId = listings[selectedIndex - 1].id;
-                setSelectedId(prevId);
-                scrollCardIntoView(prevId);
+                const prevFlat = listings[selectedIndex - 1];
+                setSelectedId(prevFlat.id);
+                scrollCardIntoView(prevFlat.id);
+                markViewedIfNew(prevFlat);
               }
             : undefined
         }
         onNextFlat={
           selectedIndex >= 0 && selectedIndex < listings.length - 1
             ? () => {
-                const nextId = listings[selectedIndex + 1].id;
-                setSelectedId(nextId);
-                scrollCardIntoView(nextId);
+                const nextFlat = listings[selectedIndex + 1];
+                setSelectedId(nextFlat.id);
+                scrollCardIntoView(nextFlat.id);
+                markViewedIfNew(nextFlat);
               }
             : undefined
         }
