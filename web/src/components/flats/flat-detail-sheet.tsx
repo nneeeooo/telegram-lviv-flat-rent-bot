@@ -31,6 +31,11 @@ import {
   type CarouselApi,
 } from "@/components/ui/carousel";
 import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -39,6 +44,7 @@ import {
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { AiOverview } from "./ai-overview";
+import { FlatPhoto } from "./flat-photo";
 import { GeminiBadge } from "./gemini-badge";
 import { SourceBadge } from "./source-badge";
 import {
@@ -99,6 +105,7 @@ export function FlatDetailSheet({
   });
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [lightboxOpen, setLightboxOpen] = React.useState(false);
 
   React.useEffect(() => {
     if (!carouselApi || !flat) return;
@@ -292,7 +299,7 @@ export function FlatDetailSheet({
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
           {/* Full photo carousel + thumbnail strip */}
           <div className="space-y-2.5">
-            <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl bg-muted">
+            <div className="relative h-[320px] w-full overflow-hidden rounded-xl bg-muted sm:h-[380px]">
               {flat.photos.length > 0 ? (
                 <Carousel
                   setApi={setCarouselApi}
@@ -302,12 +309,12 @@ export function FlatDetailSheet({
                   <CarouselContent className="ml-0 h-full">
                     {flat.photos.map((src, idx) => (
                       <CarouselItem key={`${src}-${idx}`} className="h-full pl-0">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
+                        <FlatPhoto
                           src={src}
                           alt={`${addressLine} фото ${idx + 1}`}
-                          decoding="async"
-                          className="h-full w-full object-cover"
+                          mode="contain"
+                          loading={idx === 0 ? "eager" : "lazy"}
+                          onClick={() => setLightboxOpen(true)}
                         />
                       </CarouselItem>
                     ))}
@@ -558,6 +565,50 @@ export function FlatDetailSheet({
           </Link>
         </div>
       </SheetContent>
+
+      {/* Fullscreen Lightbox */}
+      <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
+        <DialogContent className="max-w-5xl border-none bg-black/95 p-2 text-white sm:max-w-5xl">
+          <DialogTitle className="sr-only">
+            {addressLine} — фото {slide + 1}
+          </DialogTitle>
+          {flat.photos[slide] && (
+            <div className="relative flex h-[80vh] w-full items-center justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={flat.photos[slide]}
+                alt={`${addressLine} фото ${slide + 1}`}
+                className="max-h-full max-w-full object-contain"
+              />
+              {flat.photos.length > 1 && (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="icon"
+                    onClick={() => carouselApi?.scrollPrev()}
+                    className="absolute top-1/2 left-2 -translate-y-1/2 rounded-full bg-white/15 text-white hover:bg-white/25"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="icon"
+                    onClick={() => carouselApi?.scrollNext()}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full bg-white/15 text-white hover:bg-white/25"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </Button>
+                  <span className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-xs tabular-nums">
+                    {slide + 1} / {flat.photos.length}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </Sheet>
   );
 }

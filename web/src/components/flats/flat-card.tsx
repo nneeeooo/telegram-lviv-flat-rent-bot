@@ -15,6 +15,7 @@ import {
   CarouselPrevious,
   type CarouselApi,
 } from "@/components/ui/carousel";
+import { FlatPhoto } from "./flat-photo";
 import { GeminiBadge } from "./gemini-badge";
 import { SourceBadge } from "./source-badge";
 import {
@@ -93,7 +94,7 @@ export const FlatCard = React.memo(function FlatCard({
       )}
     >
       {/* Photo carousel */}
-      <div className="relative aspect-[16/10] w-full overflow-hidden bg-muted">
+      <div className="relative aspect-[4/3] w-full overflow-hidden bg-muted">
         {photos.length > 0 ? (
           <Carousel
             setApi={setCarouselApi}
@@ -109,13 +110,11 @@ export const FlatCard = React.memo(function FlatCard({
                 return (
                   <CarouselItem key={`${src}-${idx}`} className="h-full pl-0">
                     {isNear ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img
+                      <FlatPhoto
                         src={getCardThumbUrl(src)}
                         alt={`${addressLine} фото ${idx + 1}`}
+                        mode="smart"
                         loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover"
                       />
                     ) : (
                       <div className="h-full w-full bg-muted" />

@@ -51,7 +51,7 @@ export function getSourceLabel(flat: Pick<FlatListing, "source" | "sourceLabel">
 export function getCardThumbUrl(url: string): string {
   return url.replace(
     "https://market-images.lunstatic.net/lun-ua/1200/1200/images/",
-    "https://market-images.lunstatic.net/lun-ua/600/450/images/"
+    "https://market-images.lunstatic.net/lun-ua/600/600/images/"
   );
 }
 

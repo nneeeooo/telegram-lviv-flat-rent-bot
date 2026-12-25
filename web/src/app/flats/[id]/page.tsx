@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { AiOverview } from "@/components/flats/ai-overview";
+import { FlatPhoto } from "@/components/flats/flat-photo";
 import { SourceBadge } from "@/components/flats/source-badge";
 import {
   HEATING_LABELS,
@@ -229,11 +230,11 @@ export default function FlatDetailPage() {
             <CarouselContent className="ml-0 h-full">
               {flat.photos.map((src, idx) => (
                 <CarouselItem key={`${src}-${idx}`} className="h-full pl-0">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <FlatPhoto
                     src={src}
                     alt={`${addressLine} фото ${idx + 1}`}
-                    className="h-full w-full object-cover"
+                    mode="contain"
+                    loading={idx === 0 ? "eager" : "lazy"}
                   />
                 </CarouselItem>
               ))}
