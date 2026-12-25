@@ -509,7 +509,7 @@ function ExploreContent() {
       {/* Desktop split layout */}
       <div className="hidden gap-4 p-4 lg:grid lg:grid-cols-[1fr_46%]">
         <div>{listPanel}</div>
-        <div className="sticky top-[7.5rem] h-[calc(100vh-8.5rem)] overflow-hidden rounded-2xl border border-border/70 shadow-xs">
+        <div className="sticky top-[8.75rem] h-[calc(100vh-9.75rem)] overflow-hidden rounded-2xl border border-border/70 shadow-xs">
           {mapNode("h-full w-full")}
         </div>
       </div>

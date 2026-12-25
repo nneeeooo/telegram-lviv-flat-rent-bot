@@ -1337,20 +1337,26 @@ function QueueContent() {
                     <div className="overflow-hidden rounded-xl border border-border/70 bg-card">
                       {/* Multi-select Bar */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-4 py-2">
-                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground select-none">
+                        <div className="inline-flex items-center gap-2 text-xs font-medium text-foreground select-none">
                           <Checkbox
+                            id="queue-select-all-shown"
                             checked={allShownSelected}
                             indeterminate={someShownSelected}
                             disabled={visibleSelectableIds.length === 0}
                             onCheckedChange={handleToggleSelectAllShown}
                             className="data-indeterminate:border-primary data-indeterminate:bg-primary data-indeterminate:text-primary-foreground"
                           />
-                          <span>Вибрати всі показані</span>
-                          <span className="font-normal text-muted-foreground tabular-nums">
-                            ({visibleSelectableIds.length}, макс.{" "}
-                            {MAX_BATCH_SELECT})
-                          </span>
-                        </label>
+                          <label
+                            htmlFor="queue-select-all-shown"
+                            className="cursor-pointer"
+                          >
+                            <span>Вибрати всі показані</span>{" "}
+                            <span className="font-normal text-muted-foreground tabular-nums">
+                              ({visibleSelectableIds.length}, макс.{" "}
+                              {MAX_BATCH_SELECT})
+                            </span>
+                          </label>
+                        </div>
 
                         {effectiveSelectedIds.length > 0 && (
                           <div className="flex items-center gap-2">
@@ -1662,7 +1668,7 @@ function QueueContent() {
                 const isSelected = index === clampedIndex;
                 const address = flat.street
                   ? `${flat.street}${flat.house ? `, ${flat.house}` : ""}`
-                  : flat.district;
+                  : flat.title || flat.district;
                 const firstNote = flat.geminiNotes?.[0];
                 const scoreMeta = getScoreMeta(flat.score);
                 const checked = isGeminiChecked(flat);

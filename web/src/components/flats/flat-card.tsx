@@ -307,41 +307,43 @@ export const FlatCard = React.memo(function FlatCard({
 
       {/* Clean typographic body */}
       <div className="flex flex-1 flex-col gap-2 p-3.5">
-        <div className="flex items-baseline justify-between gap-2">
-          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-            <span className="text-[17px] font-bold tracking-tight tabular-nums">
-              {primary}
+        <div className="space-y-0.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="flex min-w-0 items-baseline gap-1.5">
+              <span className="truncate text-[17px] font-bold tracking-tight tabular-nums">
+                {primary}
+              </span>
+              {flat.previousPriceUah != null &&
+                flat.previousPriceUah !== flat.priceUah && (
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums",
+                      flat.priceUah < flat.previousPriceUah
+                        ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                        : "bg-rose-500/12 text-rose-700 dark:text-rose-300"
+                    )}
+                  >
+                    {flat.priceUah < flat.previousPriceUah ? "↓ -" : "↑ +"}
+                    {formatMoney(
+                      Math.abs(flat.priceUah - flat.previousPriceUah),
+                      "UAH"
+                    )}
+                  </span>
+                )}
+            </div>
+            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+              {formatPublishedDate(flat.publishedAt)}
             </span>
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {secondary}
-              {pricePerSqm != null && (
-                <span className="text-muted-foreground/75">
-                  {" · "}
-                  {formatMoney(pricePerSqm, "UAH")}/м²
-                </span>
-              )}
-            </span>
-            {flat.previousPriceUah != null &&
-              flat.previousPriceUah !== flat.priceUah && (
-                <span
-                  className={cn(
-                    "inline-flex items-center rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums",
-                    flat.priceUah < flat.previousPriceUah
-                      ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                      : "bg-rose-500/12 text-rose-700 dark:text-rose-300"
-                  )}
-                >
-                  {flat.priceUah < flat.previousPriceUah ? "↓ -" : "↑ +"}
-                  {formatMoney(
-                    Math.abs(flat.priceUah - flat.previousPriceUah),
-                    "UAH"
-                  )}
-                </span>
-              )}
           </div>
-          <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-            {formatPublishedDate(flat.publishedAt)}
-          </span>
+          <div className="text-xs tabular-nums text-muted-foreground">
+            {secondary}
+            {pricePerSqm != null && (
+              <span className="text-muted-foreground/75">
+                {" · "}
+                {formatMoney(pricePerSqm, "UAH")}/м²
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="space-y-0.5">

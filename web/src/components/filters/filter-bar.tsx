@@ -734,10 +734,10 @@ export function FilterBar({
                 }
               }
             }}
-            placeholder="Вулиця, ЖК, ключове слово..."
+            placeholder="Вулиця, ЖК..."
             aria-label="Пошук за вулицею, ЖК або ключовим словом"
             aria-keyshortcuts="/"
-            className="h-8 rounded-lg border-border/70 bg-muted/45 pr-8 pl-8 text-xs focus-visible:bg-card sm:text-sm"
+            className="h-8 rounded-lg border-border/70 bg-muted/45 pr-9 pl-8 text-xs focus-visible:bg-card sm:text-sm"
           />
           {searchValue ? (
             <button

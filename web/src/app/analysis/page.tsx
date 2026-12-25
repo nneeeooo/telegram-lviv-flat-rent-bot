@@ -513,9 +513,7 @@ function AnalysisContent() {
         </div>
 
         <div className="rounded-xl border border-border/70 bg-card p-3.5">
-          <div className="text-xs text-muted-foreground">
-            Середній AI рейтинг
-          </div>
+          <div className="text-xs text-muted-foreground">Середній бал</div>
           <div className="mt-1.5 flex items-center gap-1.5 text-2xl font-semibold tracking-tight tabular-nums">
             {isLoading ? (
               <div className="h-7 w-16 animate-pulse rounded bg-muted" />
@@ -532,10 +530,10 @@ function AnalysisContent() {
             {(activeStats?.scamCount ?? 0) > 0 ? (
               <>
                 <ShieldAlert className="h-3 w-3 text-rose-500" />
-                <span>Підозрілих: {activeStats?.scamCount}</span>
+                <span>Базовий + AI · Підозрілих: {activeStats?.scamCount}</span>
               </>
             ) : (
-              <span>Підозрілих: 0</span>
+              <span>Базовий + AI · Підозрілих: 0</span>
             )}
           </div>
         </div>
@@ -958,7 +956,14 @@ function AnalysisContent() {
           </div>
         ) : (
           <div className="overflow-x-auto pb-1">
-            <div className="flex h-44 min-w-full items-end gap-2 border-b border-border/60 pb-2">
+            <div
+              className={cn(
+                "flex h-44 min-w-full items-end border-b border-border/60 pb-2",
+                activeTrends.length < 6
+                  ? "justify-center gap-6"
+                  : "gap-2"
+              )}
+            >
               {activeTrends.map((day) => {
                 const countHeight = Math.max(
                   10,
@@ -975,7 +980,10 @@ function AnalysisContent() {
                     onMouseEnter={() => setHoveredDate(day.date)}
                     onMouseLeave={() => setHoveredDate(null)}
                     className={cn(
-                      "group flex h-full min-w-[34px] flex-1 cursor-pointer flex-col items-center justify-end gap-1 rounded-md px-0.5 py-1 transition-colors",
+                      "group flex h-full cursor-pointer flex-col items-center justify-end gap-1 rounded-md px-1.5 py-1 transition-colors",
+                      activeTrends.length < 6
+                        ? "w-24 shrink-0"
+                        : "min-w-[34px] flex-1",
                       isActive ? "bg-muted/50" : "hover:bg-muted/30"
                     )}
                   >
@@ -1014,7 +1022,11 @@ function AnalysisContent() {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">
               Розподіл цін{" "}
-              {data?.hasSelectionFilter ? "(вибірка vs ринок)" : "(увесь ринок)"}
+              {data?.hasSelectionFilter
+                ? "(вибірка vs ринок)"
+                : scope === "overall"
+                  ? "(увесь ринок)"
+                  : "(активні оголошення)"}
             </h2>
             {data?.hasSelectionFilter && (
               <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
@@ -1048,14 +1060,18 @@ function AnalysisContent() {
                 const selPct = Math.round(
                   (b.selectionCount / maxBucketCount) * 100
                 );
+                const shownCount =
+                  !data?.hasSelectionFilter && scope === "overall"
+                    ? b.overallCount
+                    : b.selectionCount;
                 return (
                   <div key={b.key} className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium">{b.label}</span>
                       <span className="tabular-nums text-muted-foreground">
-                        Вибірка:{" "}
+                        {data?.hasSelectionFilter ? "Вибірка: " : "Оголошень: "}
                         <strong className="font-semibold text-foreground">
-                          {b.selectionCount}
+                          {shownCount}
                         </strong>
                         {data?.hasSelectionFilter && (
                           <> · Ринок: {b.overallCount}</>

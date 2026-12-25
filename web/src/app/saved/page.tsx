@@ -88,7 +88,7 @@ function getFlatAddressLabel(
   if (flat.street) {
     return `${flat.street}${flat.house ? `, ${flat.house}` : ""}`;
   }
-  return flat.district || flat.title;
+  return flat.title || flat.district;
 }
 
 function getPricePerSqm(
@@ -489,7 +489,7 @@ export default function SavedPage() {
               ? `${flat.floor}${flat.floorsTotal ? `/${flat.floorsTotal}` : ""} пов.`
               : null,
             flat.remont !== "unknown" ? REMONT_LABELS[flat.remont] : null,
-            flat.district || null,
+            flat.district && streetLabel !== flat.district ? flat.district : null,
           ]
             .filter(Boolean)
             .join(" · ");
@@ -886,13 +886,13 @@ export default function SavedPage() {
               </TabsTrigger>
             </TabsList>
 
-            <div className="flex flex-1 flex-wrap items-center gap-2 md:max-w-md md:justify-end">
-              <div className="relative min-w-[180px] flex-1">
+            <div className="flex flex-1 flex-wrap items-center gap-2 md:max-w-lg md:justify-end">
+              <div className="relative min-w-[220px] flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Пошук за вулицею, назвою, нотаткою..."
+                  placeholder="Пошук вулиці або нотатки..."
                   className="h-8 pr-7 pl-8 text-xs sm:text-sm"
                 />
                 {searchQuery && (

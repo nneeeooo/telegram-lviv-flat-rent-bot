@@ -360,15 +360,35 @@ export function AiOverview({
             Не вказано в оголошенні
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {flat.missingFields.map((field) => (
-              <Badge
-                key={field}
-                variant="outline"
-                className="border-border/70 text-xs font-normal text-muted-foreground"
-              >
-                {field}
-              </Badge>
-            ))}
+            {flat.missingFields.map((field) => {
+              const FIELD_LABELS: Record<string, string> = {
+                street: "Вулиця",
+                house: "Будинок",
+                heating: "Опалення",
+                area: "Площа",
+                floor: "Поверх",
+                rooms: "Кімнати",
+                phone: "Телефон",
+                remont: "Ремонт",
+                doubleBed: "Двоспальне ліжко",
+                double_bed: "Двоспальне ліжко",
+                bathtub: "Ванна",
+                washingMachine: "Пральна машина",
+                washing_machine: "Пральна машина",
+                seller: "Продавець",
+                photos: "Фото",
+              };
+              const label = FIELD_LABELS[field] ?? field;
+              return (
+                <Badge
+                  key={field}
+                  variant="outline"
+                  className="border-border/70 text-xs font-normal text-muted-foreground"
+                >
+                  {label}
+                </Badge>
+              );
+            })}
           </div>
         </div>
       )}

@@ -192,6 +192,39 @@ function detectDistrict(geo: string, fallback: string): string {
   return fallback;
 }
 
+function extractStreetFromText(text: string): string | null {
+  if (!text) return null;
+  const match = text.match(
+    /(?:^|[\s,«"(])(?:вул\.?|вулиця|просп\.?|проспект|пл\.?|площа)\s+([А-ЯІЇЄҐа-яіїєґ'’-]+(?:\s+[А-ЯІЇЄҐа-яіїєґ'’-]+)?)|^([А-ЯІЇЄҐа-яіїєґ'’-]+(?:\s+[А-ЯІЇЄҐа-яіїєґ'’-]+)?)\s+(?:вул\.?|вулиця|просп\.?)/i
+  );
+  const raw = (match?.[1] ?? match?.[2] ?? "")
+    .replace(/[.,;:!?»")]+$/g, "")
+    .trim();
+  if (raw.length < 3) return null;
+  const words = raw.split(/\s+/);
+  const stopSecond = new Set([
+    "у",
+    "в",
+    "на",
+    "по",
+    "біля",
+    "поруч",
+    "львів",
+    "львові",
+    "район",
+    "р-н",
+    "жк",
+    "квартира",
+    "оренда",
+    "кімната",
+    "ціна",
+  ]);
+  if (words.length > 1 && stopSecond.has(words[1].toLowerCase())) {
+    return words[0].length >= 3 ? words[0] : null;
+  }
+  return raw;
+}
+
 function matchStreet(
   geo: string,
   header: string
@@ -210,17 +243,14 @@ function matchStreet(
     }
   }
 
-  if (!matchedStreet && geo) {
-    const streetMatch = geo.match(
-      /(?:вул\.|вулиця|просп\.|пл\.|площа)\s*([^,]+)|^([^,]+?)\s*(?:вул\.|вулиця|просп\.)/i
-    );
-    const rawStreet = (streetMatch?.[1] ?? streetMatch?.[2] ?? "").trim();
-    if (rawStreet.length >= 3) {
-      matchedStreet = rawStreet;
-    }
+  if (!matchedStreet) {
+    matchedStreet =
+      extractStreetFromText(geo) ?? extractStreetFromText(header);
   }
 
-  const houseMatch = geo.match(/,\s*(\d+[А-Яа-яA-Za-z0-9/-]{0,4})\b/);
+  const houseMatch = (geo || header).match(
+    /,\s*(\d+[А-Яа-яA-Za-z0-9/-]{0,4})\b/
+  );
   return {
     street: matchedStreet,
     house: houseMatch ? houseMatch[1] : null,
