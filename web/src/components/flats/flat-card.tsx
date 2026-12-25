@@ -181,7 +181,7 @@ export const FlatCard = React.memo(function FlatCard({
                       <FlatPhoto
                         src={getCardThumbUrl(src)}
                         alt={`${addressLine} фото ${idx + 1}`}
-                        mode="smart"
+                        mode="contain"
                         loading="lazy"
                       />
                     ) : (
