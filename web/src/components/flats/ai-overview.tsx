@@ -5,12 +5,14 @@ import { cn } from "@/lib/utils";
 import type { FlatListing } from "@/types/flat";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { GeminiBadge } from "./gemini-badge";
 import {
   REMONT_LABELS,
   formatBathtubStatus,
   formatBedStatus,
   formatWashingMachineStatus,
   getScoreMeta,
+  isGeminiChecked,
 } from "./flat-utils";
 
 interface AiOverviewProps {
@@ -52,6 +54,13 @@ export function AiOverview({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Badge className={cn("text-xs", scoreMeta.badgeClass)}>{scoreMeta.label}</Badge>
+          {isGeminiChecked(flat) ? (
+            <GeminiBadge />
+          ) : (
+            <Badge variant="outline" className="text-xs text-muted-foreground">
+              Очікує Gemini
+            </Badge>
+          )}
           <Badge variant="secondary" className="text-xs">
             {REMONT_LABELS[flat.remont]}
           </Badge>

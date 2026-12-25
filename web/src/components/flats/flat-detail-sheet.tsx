@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { AiOverview } from "./ai-overview";
+import { GeminiBadge } from "./gemini-badge";
 import { SourceBadge } from "./source-badge";
 import {
   HEATING_LABELS,
@@ -50,6 +51,7 @@ import {
   getCardThumbUrl,
   getGoogleMapsUrl,
   getScoreMeta,
+  isGeminiChecked,
 } from "./flat-utils";
 
 interface FlatDetailSheetProps {
@@ -235,6 +237,7 @@ export function FlatDetailSheet({
               <Badge className={cn("text-xs", scoreMeta.badgeClass)}>
                 {scoreMeta.label}
               </Badge>
+              {isGeminiChecked(flat) && <GeminiBadge />}
               <SourceBadge source={flat.source} sourceLabel={flat.sourceLabel} />
               <Button
                 type="button"

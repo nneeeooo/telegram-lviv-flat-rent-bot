@@ -15,7 +15,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { GeminiBadge } from "@/components/flats/gemini-badge";
 import { SourceBadge } from "@/components/flats/source-badge";
+import { isGeminiChecked } from "@/components/flats/flat-utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -247,6 +249,7 @@ export default function QueuePage() {
                     <Badge className={scoreBadgeClass(flat.score)}>
                       {flat.score}/5
                     </Badge>
+                    {isGeminiChecked(flat) && <GeminiBadge compact />}
                     {isUnread && <Badge variant="secondary">New</Badge>}
                     {flat.internetPhoto && (
                       <Badge variant="destructive" className="gap-1">

@@ -15,6 +15,7 @@ import {
   CarouselPrevious,
   type CarouselApi,
 } from "@/components/ui/carousel";
+import { GeminiBadge } from "./gemini-badge";
 import { SourceBadge } from "./source-badge";
 import {
   HEATING_LABELS,
@@ -24,6 +25,7 @@ import {
   formatPublishedDate,
   getCardThumbUrl,
   getScoreMeta,
+  isGeminiChecked,
 } from "./flat-utils";
 
 interface FlatCardProps {
@@ -155,6 +157,9 @@ export const FlatCard = React.memo(function FlatCard({
         <div className="pointer-events-none absolute top-2 left-2 flex flex-wrap items-center gap-1.5">
           <Badge className={cn("shadow-xs", scoreMeta.badgeClass)}>{scoreMeta.label}</Badge>
           <SourceBadge source={flat.source} sourceLabel={flat.sourceLabel} />
+          {isGeminiChecked(flat) && (
+            <GeminiBadge compact className="pointer-events-auto" />
+          )}
         </div>
 
         {/* Top-right quick actions */}

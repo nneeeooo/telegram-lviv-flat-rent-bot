@@ -55,6 +55,27 @@ export function getCardThumbUrl(url: string): string {
   );
 }
 
+export function isGeminiChecked(
+  flat: Pick<
+    FlatListing,
+    | "remont"
+    | "doubleBed"
+    | "bathtub"
+    | "washingMachine"
+    | "geminiNotes"
+    | "internetPhoto"
+  >
+): boolean {
+  return (
+    flat.geminiNotes.length > 0 ||
+    flat.remont !== "unknown" ||
+    flat.doubleBed !== "unknown" ||
+    flat.bathtub !== "unknown" ||
+    flat.washingMachine !== "unknown" ||
+    flat.internetPhoto
+  );
+}
+
 export function getScoreMeta(score: number): {
   emoji: string;
   label: string;
