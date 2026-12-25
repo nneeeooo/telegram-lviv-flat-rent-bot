@@ -72,6 +72,9 @@ interface FlatDetailSheetProps {
 
 const ALL_STATUSES: FlatStatus[] = ["new", "viewed", "saved", "contacted", "hidden"];
 
+const SHEET_HALF_SCREEN_CLASS =
+  "flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:md:w-[50vw] data-[side=right]:sm:max-w-none data-[side=right]:md:min-w-[560px]";
+
 export function FlatDetailSheet({
   flat,
   open,
@@ -125,7 +128,7 @@ export function FlatDetailSheet({
   if (!flat) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="right" className="w-full sm:max-w-2xl" />
+        <SheetContent side="right" className={SHEET_HALF_SCREEN_CLASS} />
       </Sheet>
     );
   }
@@ -167,9 +170,9 @@ export function FlatDetailSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl"
+        className={SHEET_HALF_SCREEN_CLASS}
       >
-        <SheetHeader className="border-b px-4 py-3 pr-12">
+        <SheetHeader className="border-b px-5 py-3.5 pr-12">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-baseline gap-2">
               <SheetTitle className="text-xl font-bold tracking-tight">
@@ -279,10 +282,10 @@ export function FlatDetailSheet({
         </SheetHeader>
 
         {/* Scrollable content */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-4">
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
           {/* Full photo carousel + thumbnail strip */}
-          <div className="space-y-2">
-            <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl bg-muted">
+          <div className="space-y-2.5">
+            <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl bg-muted">
               {flat.photos.length > 0 ? (
                 <Carousel
                   setApi={setCarouselApi}
@@ -328,7 +331,7 @@ export function FlatDetailSheet({
                     type="button"
                     onClick={() => carouselApi?.scrollTo(idx)}
                     className={cn(
-                      "relative h-12 w-16 shrink-0 overflow-hidden rounded-md border transition-all",
+                      "relative h-14 w-20 shrink-0 overflow-hidden rounded-md border transition-all",
                       idx === slide
                         ? "ring-2 ring-primary ring-offset-1"
                         : "opacity-65 hover:opacity-100"
@@ -410,78 +413,83 @@ export function FlatDetailSheet({
             </div>
           </div>
 
-          {/* AI Overview */}
-          <AiOverview flat={flat} onRecheck={onRecheck} isRechecking={isRechecking} />
+          {/* 2-column half-screen layout: AI + Description | Triage + Notes */}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.15fr_0.85fr] xl:items-start">
+            <div className="space-y-4">
+              {/* AI Overview */}
+              <AiOverview flat={flat} onRecheck={onRecheck} isRechecking={isRechecking} />
 
-          {/* Listing description */}
-          <div className="space-y-2 rounded-xl border bg-card p-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Опис оголошення
-              </h3>
-              {isLongText && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => setExpandedId((prev) => (prev === flat.id ? null : flat.id))}
-                >
-                  {descExpanded ? "Згорнути" : "Читати повністю"}
-                </Button>
-              )}
-            </div>
-            <p className="text-sm font-medium">{flat.title}</p>
-            {visibleText ? (
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/85">
-                {visibleText}
-              </p>
-            ) : (
-              <p className="text-xs text-muted-foreground">Текст оголошення відсутній.</p>
-            )}
-          </div>
-
-          {/* One-click Status Pills & Personal Notes */}
-          <div className="space-y-3 rounded-xl border bg-card p-4">
-            <div className="space-y-1.5">
-              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Статус
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {ALL_STATUSES.map((st) => (
-                  <Button
-                    key={st}
-                    type="button"
-                    size="xs"
-                    variant={flat.status === st ? "default" : "outline"}
-                    disabled={isUpdating}
-                    onClick={() => onUpdateFlat(flat.id, { status: st })}
-                  >
-                    {STATUS_LABELS[st]}
-                  </Button>
-                ))}
+              {/* Listing description */}
+              <div className="space-y-2 rounded-xl border bg-card p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Опис оголошення
+                  </h3>
+                  {isLongText && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => setExpandedId((prev) => (prev === flat.id ? null : flat.id))}
+                    >
+                      {descExpanded ? "Згорнути" : "Читати повністю"}
+                    </Button>
+                  )}
+                </div>
+                <p className="text-sm font-medium">{flat.title}</p>
+                {visibleText ? (
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/85">
+                    {visibleText}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Текст оголошення відсутній.</p>
+                )}
               </div>
             </div>
 
-            <div className="space-y-2">
-              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Особисті нотатки
-              </span>
-              <Textarea
-                value={note}
-                onChange={(e) => setNoteDraft({ id: flat.id, text: e.target.value })}
-                placeholder="Думки після дзвінка або перегляду..."
-                rows={3}
-              />
-              <div className="flex justify-end">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={!noteDirty || isUpdating}
-                  onClick={() => onUpdateFlat(flat.id, { userNote: note })}
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  Зберегти нотатку
-                </Button>
+            {/* One-click Status Pills & Personal Notes */}
+            <div className="space-y-3 rounded-xl border bg-card p-4">
+              <div className="space-y-1.5">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Статус
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {ALL_STATUSES.map((st) => (
+                    <Button
+                      key={st}
+                      type="button"
+                      size="xs"
+                      variant={flat.status === st ? "default" : "outline"}
+                      disabled={isUpdating}
+                      onClick={() => onUpdateFlat(flat.id, { status: st })}
+                    >
+                      {STATUS_LABELS[st]}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Особисті нотатки
+                </span>
+                <Textarea
+                  value={note}
+                  onChange={(e) => setNoteDraft({ id: flat.id, text: e.target.value })}
+                  placeholder="Думки після дзвінка або перегляду..."
+                  rows={5}
+                />
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!noteDirty || isUpdating}
+                    onClick={() => onUpdateFlat(flat.id, { userNote: note })}
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Зберегти нотатку
+                  </Button>
+                </div>
               </div>
             </div>
           </div>
