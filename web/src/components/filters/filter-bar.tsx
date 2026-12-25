@@ -26,6 +26,7 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
 import {
   Popover,
   PopoverContent,
@@ -50,6 +51,8 @@ import {
 } from "@/components/ui/sheet";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import { Toggle } from "@/components/ui/toggle";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ALL_STREETS, shortStreetName } from "@/lib/streets";
 import { cn } from "@/lib/utils";
 import { SourceLogo } from "@/components/flats/source-badge";
@@ -239,14 +242,7 @@ function sortStreetsByActivity(items: StreetStat[]): StreetStat[] {
 }
 
 const ACTIVE_PILL =
-  "border-foreground/30 bg-foreground/8 text-foreground hover:bg-foreground/12";
-
-const QUICK_PILL_BASE =
-  "inline-flex h-7 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium transition-colors";
-const QUICK_PILL_INACTIVE =
-  "bg-muted/75 text-muted-foreground hover:bg-muted hover:text-foreground";
-const QUICK_PILL_ACTIVE =
-  "bg-foreground text-background hover:bg-foreground/90";
+  "border-primary/40 bg-accent text-accent-foreground";
 
 export function FilterBar({
   filters,
@@ -762,12 +758,12 @@ export function FilterBar({
               <XIcon className="size-3.5" />
             </button>
           ) : (
-            <kbd
+            <Kbd
               aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 right-2 inline-flex -translate-y-1/2 items-center justify-center rounded border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-muted-foreground/80 transition-opacity group-focus-within:opacity-0"
+              className="absolute top-1/2 right-2 -translate-y-1/2 transition-opacity group-focus-within:opacity-0"
             >
               /
-            </kbd>
+            </Kbd>
           )}
         </div>
 
@@ -1236,29 +1232,28 @@ export function FilterBar({
           </PopoverContent>
         </Popover>
 
-        {/* 5. Rooms Segmented Control */}
-        <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/45 p-0.5">
-          {ROOM_OPTIONS.map((opt) => {
-            const active = selectedRooms.includes(opt.value);
-            return (
-              <Button
-                key={opt.value}
-                type="button"
-                size="xs"
-                variant={active ? "default" : "ghost"}
-                onClick={() =>
-                  setFilters({ rooms: toggleInArray(selectedRooms, opt.value) })
-                }
-                className={cn(
-                  "h-7 rounded-md px-2.5 text-xs",
-                  !active && "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {opt.label}
-              </Button>
-            );
-          })}
-        </div>
+        {/* 5. Rooms ToggleGroup */}
+        <ToggleGroup
+          multiple
+          variant="outline"
+          size="sm"
+          spacing={0}
+          aria-label="Кількість кімнат"
+          value={selectedRooms.map(String)}
+          onValueChange={(vals) =>
+            setFilters({ rooms: vals.map(Number).filter(Number.isFinite) })
+          }
+        >
+          {ROOM_OPTIONS.map((opt) => (
+            <ToggleGroupItem
+              key={opt.value}
+              value={String(opt.value)}
+              className="h-8 px-2.5 text-xs"
+            >
+              {opt.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
 
         {/* 6. Right-aligned Sort + All Filters Drawer */}
         <div className="ml-auto flex items-center gap-2">
@@ -1625,87 +1620,69 @@ export function FilterBar({
         </div>
       </div>
 
-      {/* Secondary Strip: Horizontal scroll on narrow viewports, clean wrap on desktop */}
+      {/* Secondary Strip: Official shadcn Toggle pills + Active Chips + View Mode */}
       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
         <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 lg:flex-wrap lg:overflow-visible">
-          <button
-            type="button"
-            aria-pressed={Boolean(filters.onlyInZone)}
-            onClick={() => setFilters({ onlyInZone: !filters.onlyInZone })}
-            className={cn(
-              QUICK_PILL_BASE,
-              filters.onlyInZone ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
-            )}
+          <Toggle
+            variant="outline"
+            size="sm"
+            pressed={Boolean(filters.onlyInZone)}
+            onPressedChange={(pressed) => setFilters({ onlyInZone: pressed })}
+            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
           >
             У зоні
-          </button>
-          <button
-            type="button"
-            aria-pressed={filters.seller === "owner"}
-            onClick={() =>
-              setFilters({
-                seller: filters.seller === "owner" ? "any" : "owner",
-              })
+          </Toggle>
+          <Toggle
+            variant="outline"
+            size="sm"
+            pressed={filters.seller === "owner"}
+            onPressedChange={(pressed) =>
+              setFilters({ seller: pressed ? "owner" : "any" })
             }
-            className={cn(
-              QUICK_PILL_BASE,
-              filters.seller === "owner"
-                ? QUICK_PILL_ACTIVE
-                : QUICK_PILL_INACTIVE
-            )}
+            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
           >
             Власник
-          </button>
-          <button
-            type="button"
-            aria-pressed={filters.minScore === 4}
-            onClick={() =>
-              setFilters({
-                minScore: filters.minScore === 4 ? undefined : 4,
-              })
+          </Toggle>
+          <Toggle
+            variant="outline"
+            size="sm"
+            pressed={filters.minScore === 4}
+            onPressedChange={(pressed) =>
+              setFilters({ minScore: pressed ? 4 : undefined })
             }
-            className={cn(
-              QUICK_PILL_BASE,
-              filters.minScore === 4 ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
-            )}
+            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
           >
             AI 4+
-          </button>
-          <button
-            type="button"
-            aria-pressed={Boolean(filters.hideScam)}
-            onClick={() => setFilters({ hideScam: !filters.hideScam })}
-            className={cn(
-              QUICK_PILL_BASE,
-              filters.hideScam ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
-            )}
+          </Toggle>
+          <Toggle
+            variant="outline"
+            size="sm"
+            pressed={Boolean(filters.hideScam)}
+            onPressedChange={(pressed) => setFilters({ hideScam: pressed })}
+            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
           >
             Без шахраїв
-          </button>
-          <button
-            type="button"
-            aria-pressed={Boolean(filters.onlyBathtub)}
-            onClick={() => setFilters({ onlyBathtub: !filters.onlyBathtub })}
-            className={cn(
-              QUICK_PILL_BASE,
-              filters.onlyBathtub ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
-            )}
+          </Toggle>
+          <Toggle
+            variant="outline"
+            size="sm"
+            pressed={Boolean(filters.onlyBathtub)}
+            onPressedChange={(pressed) => setFilters({ onlyBathtub: pressed })}
+            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
           >
             Ванна
-          </button>
-          <button
-            type="button"
-            aria-pressed={Boolean(filters.onlyDoubleBed)}
-            onClick={() =>
-              setFilters({ onlyDoubleBed: !filters.onlyDoubleBed })
+          </Toggle>
+          <Toggle
+            variant="outline"
+            size="sm"
+            pressed={Boolean(filters.onlyDoubleBed)}
+            onPressedChange={(pressed) =>
+              setFilters({ onlyDoubleBed: pressed })
             }
-            className={cn(
-              QUICK_PILL_BASE,
-              filters.onlyDoubleBed ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
-            )}
+            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
           >
             2-сп. ліжко
-          </button>
+          </Toggle>
 
           {extraChips.length > 0 && (
             <Separator orientation="vertical" className="mx-0.5 h-4 shrink-0" />
@@ -1715,7 +1692,7 @@ export function FilterBar({
             <Badge
               key={chip.key}
               variant="secondary"
-              className="h-7 shrink-0 gap-1 rounded-full pr-1.5 text-[11px] font-normal whitespace-nowrap"
+              className="h-7 shrink-0 gap-1 rounded-full pr-1.5 text-xs font-normal whitespace-nowrap"
             >
               <span>{chip.label}</span>
               <button
@@ -1730,23 +1707,23 @@ export function FilterBar({
           ))}
 
           {activeFilterCount > 0 && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               onClick={handleResetAll}
-              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="shrink-0 gap-1 text-muted-foreground"
             >
               <RotateCcwIcon className="size-3" />
               Скинути ({activeFilterCount})
-            </button>
+            </Button>
           )}
         </div>
 
         {(typeof totalCount === "number" || analysisHref || onViewModeChange) && (
-          <div className="flex shrink-0 items-center justify-between gap-2.5 text-xs text-muted-foreground sm:justify-end">
+          <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-muted-foreground sm:justify-end">
             <span className="tabular-nums">
-              {isLoading
-                ? "Оновлення..."
-                : formatFlatsCount(totalCount ?? 0)}
+              {isLoading ? "Оновлення..." : formatFlatsCount(totalCount ?? 0)}
             </span>
             {analysisHref && (
               <Link
@@ -1758,39 +1735,42 @@ export function FilterBar({
               </Link>
             )}
             {onViewModeChange && viewMode && (
-              <div
-                role="group"
+              <ToggleGroup
+                variant="outline"
+                size="sm"
+                spacing={0}
                 aria-label="Режим відображення"
-                className="hidden items-center rounded-lg border border-border/70 bg-muted/45 p-0.5 lg:inline-flex"
+                value={[viewMode]}
+                onValueChange={(vals) => {
+                  const next = vals[0];
+                  if (next === "list" || next === "split" || next === "map") {
+                    onViewModeChange(next);
+                  }
+                }}
+                className="hidden lg:inline-flex"
               >
-                {(
-                  [
-                    { value: "list", label: "Тільки список", Icon: LayoutGridIcon },
-                    { value: "split", label: "Список і карта", Icon: Columns2Icon },
-                    { value: "map", label: "Широка карта", Icon: MapIcon },
-                  ] as const
-                ).map(({ value, label, Icon }) => {
-                  const active = viewMode === value;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      title={label}
-                      aria-label={label}
-                      aria-pressed={active}
-                      onClick={() => onViewModeChange(value)}
-                      className={cn(
-                        "inline-flex h-6 w-7 cursor-pointer items-center justify-center rounded-md transition-colors",
-                        active
-                          ? "bg-card text-foreground shadow-2xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      <Icon className="size-3.5" />
-                    </button>
-                  );
-                })}
-              </div>
+                <ToggleGroupItem
+                  value="list"
+                  title="Тільки список"
+                  aria-label="Тільки список"
+                >
+                  <LayoutGridIcon className="size-3.5" />
+                </ToggleGroupItem>
+                <ToggleGroupItem
+                  value="split"
+                  title="Список і карта"
+                  aria-label="Список і карта"
+                >
+                  <Columns2Icon className="size-3.5" />
+                </ToggleGroupItem>
+                <ToggleGroupItem
+                  value="map"
+                  title="Широка карта"
+                  aria-label="Широка карта"
+                >
+                  <MapIcon className="size-3.5" />
+                </ToggleGroupItem>
+              </ToggleGroup>
             )}
           </div>
         )}

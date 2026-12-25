@@ -7,7 +7,6 @@ import {
   Check,
   Clock,
   HelpCircle,
-  Loader2,
   Minus,
   RefreshCw,
   X,
@@ -16,6 +15,9 @@ import { cn } from "@/lib/utils";
 import type { FlatListing } from "@/types/flat";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { Spinner } from "@/components/ui/spinner";
 import { GeminiBadge, GeminiIcon } from "./gemini-badge";
 import {
   REMONT_LABELS,
@@ -123,12 +125,8 @@ export function AiOverview({
           : "Поки лише базовий парсинг тексту";
 
   return (
-    <div
-      className={cn(
-        "flex flex-col gap-4 rounded-xl border border-border/70 bg-card p-4",
-        className
-      )}
-    >
+    <Card size="sm" className={cn("gap-0 py-0", className)}>
+      <CardContent className="flex flex-col gap-4 py-4">
       {/* Rating & AI action header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -166,7 +164,7 @@ export function AiOverview({
               className="border-rose-200/80 text-rose-700 hover:bg-rose-50 hover:text-rose-800 dark:border-rose-900/60 dark:text-rose-300 dark:hover:bg-rose-950/40 dark:hover:text-rose-200"
             >
               {isCancellingRecheck ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Spinner className="size-3.5" />
               ) : (
                 <X className="h-3.5 w-3.5" />
               )}
@@ -239,19 +237,11 @@ export function AiOverview({
           </div>
         </div>
 
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted/90 dark:bg-muted/60">
-          <div
-            style={{ width: `${progressPct}%` }}
-            className={cn(
-              "h-full rounded-full transition-all duration-500",
-              isQueued
-                ? "animate-pulse bg-gradient-to-r from-blue-500 via-indigo-500 to-rose-500"
-                : checked
-                  ? "bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-500"
-                  : "bg-foreground/25 dark:bg-foreground/30"
-            )}
-          />
-        </div>
+        <Progress
+          value={progressPct}
+          aria-label="Прогрес аналізу Gemini AI"
+          className={cn(isQueued && "animate-pulse")}
+        />
 
         <div className="grid grid-cols-2 gap-1.5 pt-0.5 sm:grid-cols-4">
           {steps.map((step) => (
@@ -270,7 +260,7 @@ export function AiOverview({
               {step.state === "done" ? (
                 <Check className="h-3 w-3 shrink-0" />
               ) : step.state === "active" ? (
-                <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                <Spinner className="size-3 shrink-0" />
               ) : (
                 <Clock className="h-3 w-3 shrink-0 opacity-60" />
               )}
@@ -392,6 +382,7 @@ export function AiOverview({
           </div>
         </div>
       )}
-    </div>
+      </CardContent>
+    </Card>
   );
 }

@@ -35,6 +35,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
   TableBody,
@@ -43,6 +44,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ALL_STREETS, STREETS_DATA, shortStreetName } from "@/lib/streets";
 import { cn } from "@/lib/utils";
 import type { FlatListing, StreetStat, StreetTier } from "@/types/flat";
@@ -902,45 +904,44 @@ export default function StreetsPage() {
             Пензель карти:
           </span>
 
-          <div
-            role="group"
+          <ToggleGroup
+            variant="outline"
+            size="sm"
+            spacing={0}
             aria-label="Режим кліку по вулиці на карті"
-            className="inline-flex rounded-lg border border-border/70 bg-muted/40 p-0.5"
+            value={[brushMode]}
+            onValueChange={(vals) => {
+              const next = vals[0];
+              if (
+                next === "cycle" ||
+                next === "listed" ||
+                next === "adjacent" ||
+                next === "excluded"
+              ) {
+                setBrushMode(next);
+              }
+            }}
           >
-            {BRUSH_MODES.map((mode) => {
-              const active = brushMode === mode.value;
-              return (
-                <button
-                  key={mode.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setBrushMode(mode.value)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                    active
-                      ? (mode.activeClass ??
-                        "bg-primary text-primary-foreground")
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  )}
-                >
-                  {mode.dotClass && (
-                    <span
-                      className={cn(
-                        "h-1.5 w-1.5 rounded-full",
-                        active ? "bg-white/90" : mode.dotClass
-                      )}
-                    />
-                  )}
-                  {mode.label}
-                </button>
-              );
-            })}
-          </div>
+            {BRUSH_MODES.map((mode) => (
+              <ToggleGroupItem
+                key={mode.value}
+                value={mode.value}
+                className="gap-1.5 text-xs"
+              >
+                {mode.dotClass && (
+                  <span
+                    className={cn("h-1.5 w-1.5 rounded-full", mode.dotClass)}
+                  />
+                )}
+                {mode.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
 
           <span className="text-xs text-muted-foreground">
             {updateTierMutation.isPending ? (
               <span className="inline-flex items-center gap-1.5 text-foreground">
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Spinner className="size-3" />
                 Збереження...
               </span>
             ) : (

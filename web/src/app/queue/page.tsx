@@ -33,7 +33,16 @@ import {
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { Progress } from "@/components/ui/progress";
 import {
   Select,
   SelectContent,
@@ -41,6 +50,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GeminiBadge, GeminiIcon } from "@/components/flats/gemini-badge";
 import { SourceLogo } from "@/components/flats/source-badge";
@@ -825,12 +835,11 @@ function QueueContent() {
               / {stats.totalListings}
             </span>
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            <div
-              style={{ width: `${checkedPct}%` }}
-              className="h-full rounded-full bg-gradient-to-r from-blue-500 via-indigo-500 to-rose-500 transition-all duration-500"
-            />
-          </div>
+          <Progress
+            value={checkedPct}
+            aria-label="Відсоток перевірених Gemini"
+            className="mt-2"
+          />
         </div>
 
         <div className="rounded-xl border border-border/70 bg-card p-3.5">
@@ -1605,42 +1614,20 @@ function QueueContent() {
         {/* TAB 2: INCOMING LISTINGS TRIAGE */}
         <TabsContent value="incoming" className="space-y-4">
           <div className="hidden items-center justify-between text-xs text-muted-foreground sm:flex">
-            <span>
-              Клавіші:{" "}
-              <kbd className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px]">
-                J
-              </kbd>
-              /
-              <kbd className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px]">
-                K
-              </kbd>{" "}
-              навігація ·{" "}
-              <kbd className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px]">
-                S
-              </kbd>{" "}
-              зберегти ·{" "}
-              <kbd className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px]">
-                H
-              </kbd>{" "}
-              приховати ·{" "}
-              <kbd className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px]">
-                A
-              </kbd>{" "}
-              в чергу AI ·{" "}
-              <kbd className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px]">
-                Enter
-              </kbd>{" "}
-              відкрити
+            <span className="inline-flex flex-wrap items-center gap-1">
+              <span>Клавіші:</span>
+              <Kbd>J</Kbd>/<Kbd>K</Kbd> <span>навігація ·</span>
+              <Kbd>S</Kbd> <span>зберегти ·</span>
+              <Kbd>H</Kbd> <span>приховати ·</span>
+              <Kbd>A</Kbd> <span>в чергу AI ·</span>
+              <Kbd>Enter</Kbd> <span>відкрити</span>
             </span>
           </div>
 
           {incomingLoading && (
             <div className="space-y-2">
               {Array.from({ length: 4 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="h-24 animate-pulse rounded-xl border bg-muted/40"
-                />
+                <Skeleton key={idx} className="h-24 w-full rounded-xl" />
               ))}
             </div>
           )}
@@ -1652,14 +1639,18 @@ function QueueContent() {
           )}
 
           {!incomingLoading && !incomingError && incomingItems.length === 0 && (
-            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-card/50 p-12 text-center">
-              <Inbox className="h-8 w-8 text-muted-foreground" />
-              <p className="text-sm font-medium">Усі оголошення переглянуто</p>
-              <p className="text-xs text-muted-foreground">
-                Нові варіанти з&apos;являються тут автоматично після
-                синхронізації.
-              </p>
-            </div>
+            <Empty className="border py-12">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Inbox />
+                </EmptyMedia>
+                <EmptyTitle>Усі оголошення переглянуто</EmptyTitle>
+                <EmptyDescription>
+                  Нові варіанти з&apos;являються тут автоматично після
+                  синхронізації.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           )}
 
           {!incomingLoading && !incomingError && incomingItems.length > 0 && (

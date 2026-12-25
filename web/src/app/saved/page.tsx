@@ -37,6 +37,14 @@ import {
 } from "@/components/flats/flat-utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -45,6 +53,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -444,25 +453,42 @@ export default function SavedPage() {
   const renderList = (flats: FlatListing[], totalInTab: number) => {
     if (totalInTab === 0) {
       return (
-        <div className="rounded-xl border border-dashed border-border/80 bg-card/50 p-10 text-center text-sm text-muted-foreground">
-          У цьому списку ще немає квартир.
-        </div>
+        <Empty className="border py-10">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Heart />
+            </EmptyMedia>
+            <EmptyTitle>У цьому списку ще немає квартир</EmptyTitle>
+            <EmptyDescription>
+              Зберігайте цікаві варіанти з пошуку або карти, щоб порівняти їх тут.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       );
     }
 
     if (flats.length === 0) {
       return (
-        <div className="space-y-3 rounded-xl border border-dashed border-border/80 bg-card/50 p-10 text-center text-sm text-muted-foreground">
-          <p>За запитом «{searchQuery.trim()}» нічого не знайдено.</p>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setSearchQuery("")}
-          >
-            Скинути пошук
-          </Button>
-        </div>
+        <Empty className="border py-10">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Search />
+            </EmptyMedia>
+            <EmptyTitle>
+              За запитом «{searchQuery.trim()}» нічого не знайдено
+            </EmptyTitle>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setSearchQuery("")}
+            >
+              Скинути пошук
+            </Button>
+          </EmptyContent>
+        </Empty>
       );
     }
 
@@ -843,9 +869,7 @@ export default function SavedPage() {
         </div>
       </div>
 
-      {isLoading && (
-        <div className="h-48 animate-pulse rounded-xl border bg-muted/40" />
-      )}
+      {isLoading && <Skeleton className="h-48 w-full rounded-xl" />}
 
       {isError && (
         <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-5 text-sm text-destructive">

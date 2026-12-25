@@ -24,6 +24,8 @@ import { useFlatFilters } from "@/hooks/use-flat-filters";
 import { cn } from "@/lib/utils";
 import type { FlatSource, FlatStatus, Remont } from "@/types/flat";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -704,8 +706,8 @@ function AnalysisContent() {
 
           {isLoading ? (
             <div className="space-y-2.5">
-              <div className="h-8 w-36 animate-pulse rounded bg-muted" />
-              <div className="h-2 w-full animate-pulse rounded-full bg-muted" />
+              <Skeleton className="h-8 w-36" />
+              <Skeleton className="h-2 w-full rounded-full" />
             </div>
           ) : (
             <>
@@ -729,12 +731,10 @@ function AnalysisContent() {
                 </span>
               </div>
 
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  style={{ width: `${aiCoverage?.checkedPct ?? 0}%` }}
-                  className="h-full rounded-full bg-gradient-to-r from-blue-500 via-indigo-500 to-rose-500 transition-all duration-500"
-                />
-              </div>
+              <Progress
+                value={aiCoverage?.checkedPct ?? 0}
+                aria-label="Покриття Gemini AI"
+              />
 
               <p className="text-[11px] text-muted-foreground">
                 {(aiCoverage?.totalCount ?? 0) === 0

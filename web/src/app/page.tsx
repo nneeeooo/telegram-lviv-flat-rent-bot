@@ -3,12 +3,14 @@
 import * as React from "react";
 import { Suspense } from "react";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import {
   keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   AlertCircle,
   Compass,
@@ -25,8 +27,18 @@ import { useFlatFilters } from "@/hooks/use-flat-filters";
 import { FilterBar, type ExploreViewMode } from "@/components/filters/filter-bar";
 import { FlatCard } from "@/components/flats/flat-card";
 import { FlatDetailSheet } from "@/components/flats/flat-detail-sheet";
-import { useToast } from "@/components/toast-provider";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const LvivMap = dynamic(() => import("@/components/map/lviv-map"), {
@@ -42,8 +54,8 @@ type FlatsResponse = FlatListing[] | { items: FlatListing[]; total?: number };
 type MobileTab = "list" | "map";
 
 function ExploreContent() {
+  const router = useRouter();
   const queryClient = useQueryClient();
-  const { toast } = useToast();
   const { filters, setFilters, resetFilters, activeFilterCount, toQueryString } =
     useFlatFilters();
 
@@ -287,8 +299,7 @@ function ExploreContent() {
         {
           onSuccess: () => {
             if (nextStatus === "hidden") {
-              toast({
-                title: "Квартиру приховано",
+              toast("Квартиру приховано", {
                 description: label,
                 action: {
                   label: "Скасувати",
@@ -300,18 +311,19 @@ function ExploreContent() {
                 },
               });
             } else if (nextStatus === "saved") {
-              toast({
-                tone: "success",
-                title: "Збережено у вибране",
+              toast.success("Збережено у вибране", {
                 description: label,
-                href: { label: "Збережені", to: "/saved" },
+                action: {
+                  label: "Збережені",
+                  onClick: () => router.push("/saved"),
+                },
               });
             }
           },
         }
       );
     },
-    [listings, toast, updateMutation]
+    [listings, router, updateMutation]
   );
 
   const handleUpdateFlat = React.useCallback(
@@ -320,8 +332,7 @@ function ExploreContent() {
       const prevStatus = target?.status ?? "viewed";
       await updateMutation.mutateAsync({ id, patch });
       if (patch.status === "hidden") {
-        toast({
-          title: "Квартиру приховано",
+        toast("Квартиру приховано", {
           action: {
             label: "Скасувати",
             onClick: () =>
@@ -330,19 +341,20 @@ function ExploreContent() {
         });
       }
     },
-    [listings, toast, updateMutation]
+    [listings, updateMutation]
   );
 
   const handleRecheck = React.useCallback(
     async (id: string) => {
       await recheckMutation.mutateAsync(id);
-      toast({
-        tone: "success",
-        title: "Додано в чергу Gemini AI",
-        href: { label: "Черга AI", to: "/queue?tab=ai" },
+      toast.success("Додано в чергу Gemini AI", {
+        action: {
+          label: "Черга AI",
+          onClick: () => router.push("/queue?tab=ai"),
+        },
       });
     },
-    [recheckMutation, toast]
+    [recheckMutation, router]
   );
 
   const hasLocationFilters = Boolean(
@@ -359,75 +371,69 @@ function ExploreContent() {
   const listPanel = (
     <div className="space-y-4">
       {isError && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/35 bg-destructive/8 px-4 py-3 text-sm text-destructive"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" />
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertTitle>Помилка завантаження</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>
               {error instanceof Error
                 ? error.message
                 : "Не вдалося завантажити оголошення."}
             </span>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            disabled={isFetching}
-            onClick={() => void refetch()}
-            className="shrink-0 gap-1.5 border-destructive/30 bg-background/80 text-destructive hover:bg-destructive/10 hover:text-destructive"
-          >
-            <RefreshCw className={cn("h-3 w-3", isFetching && "animate-spin")} />
-            <span>Повторити</span>
-          </Button>
-        </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={isFetching}
+              onClick={() => void refetch()}
+            >
+              <RefreshCw className={cn("size-3", isFetching && "animate-spin")} />
+              Повторити
+            </Button>
+          </AlertDescription>
+        </Alert>
       )}
 
       {isLoading ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div
+          className={cn(
+            "grid grid-cols-1 gap-4 md:grid-cols-2",
+            viewMode === "list" && "lg:grid-cols-3 xl:grid-cols-4"
+          )}
+        >
           {Array.from({ length: 6 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="overflow-hidden rounded-2xl border border-border/60 bg-card"
-            >
-              <div className="aspect-[16/10] w-full animate-pulse bg-muted" />
-              <div className="space-y-2.5 p-3.5">
+            <Card key={idx} size="sm" className="gap-0 py-0">
+              <Skeleton className="aspect-[16/10] w-full rounded-none" />
+              <CardContent className="space-y-2.5 py-3">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="h-5 w-32 animate-pulse rounded-md bg-muted" />
-                  <div className="h-3.5 w-16 animate-pulse rounded bg-muted" />
+                  <Skeleton className="h-5 w-32" />
+                  <Skeleton className="h-3.5 w-16" />
                 </div>
-                <div className="space-y-1.5">
-                  <div className="h-4 w-3/4 animate-pulse rounded bg-muted" />
-                  <div className="h-3.5 w-5/6 animate-pulse rounded bg-muted/80" />
-                </div>
-                <div className="flex items-center justify-between border-t border-border/40 pt-2">
-                  <div className="h-3 w-16 animate-pulse rounded bg-muted" />
-                  <div className="h-3 w-14 animate-pulse rounded bg-muted" />
-                </div>
-              </div>
-            </div>
+                <Skeleton className="h-4 w-3/4" />
+                <Skeleton className="h-3.5 w-5/6" />
+              </CardContent>
+            </Card>
           ))}
         </div>
       ) : isError && listings.length === 0 ? null : listings.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-border/80 bg-card/50 px-6 py-16 text-center">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <SearchX className="h-5 w-5" />
-          </div>
-          <div className="space-y-1">
-            <p className="text-sm font-semibold text-foreground">
+        <Empty className="border py-14">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <SearchX />
+            </EmptyMedia>
+            <EmptyTitle>
               {activeFilterCount > 0
                 ? "За цими фільтрами квартир не знайдено"
                 : "Оголошень поки немає"}
-            </p>
-            <p className="max-w-sm text-xs text-muted-foreground">
+            </EmptyTitle>
+            <EmptyDescription>
               {activeFilterCount > 0
                 ? "Спробуйте розширити область пошуку або скинути частину обмежень."
                 : "Оновіть список або поверніться трохи пізніше."}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2">
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <div className="flex flex-wrap items-center justify-center gap-2">
             {activeFilterCount > 0 ? (
               <>
                 <Button
@@ -487,8 +493,9 @@ function ExploreContent() {
                 <span>Оновити</span>
               </Button>
             )}
-          </div>
-        </div>
+            </div>
+          </EmptyContent>
+        </Empty>
       ) : (
         <div
           className={cn(

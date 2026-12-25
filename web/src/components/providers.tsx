@@ -1,9 +1,10 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider } from "next-themes";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { useState, type ReactNode } from "react";
-import { ToastProvider } from "@/components/toast-provider";
+import { Toaster } from "@/components/ui/sonner";
 
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
@@ -20,10 +21,18 @@ export function Providers({ children }: { children: ReactNode }) {
   );
 
   return (
-    <NuqsAdapter>
-      <QueryClientProvider client={queryClient}>
-        <ToastProvider>{children}</ToastProvider>
-      </QueryClientProvider>
-    </NuqsAdapter>
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="system"
+      enableSystem
+      disableTransitionOnChange
+    >
+      <NuqsAdapter>
+        <QueryClientProvider client={queryClient}>
+          {children}
+          <Toaster richColors position="bottom-right" />
+        </QueryClientProvider>
+      </NuqsAdapter>
+    </ThemeProvider>
   );
 }

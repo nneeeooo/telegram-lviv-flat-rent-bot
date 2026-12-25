@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Bookmark, Plus, Sparkles, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -10,7 +11,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
-import { useToast } from "@/components/toast-provider";
 import type { FlatFilters } from "@/types/flat";
 
 const STORAGE_KEY = "flats-saved-searches-v1";
@@ -114,7 +114,6 @@ export function SavedSearches({
   activeFilterCount,
   onApplyPreset,
 }: SavedSearchesProps) {
-  const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
   const [customItems, setCustomItems] = React.useState<SavedSearchItem[]>([]);
   const [loaded, setLoaded] = React.useState(false);
@@ -141,10 +140,7 @@ export function SavedSearches({
     setCustomItems(next);
     writeSavedSearches(next);
     setDraftName("");
-    toast({
-      tone: "success",
-      title: `Підбірку «${item.name}» збережено`,
-    });
+    toast.success(`Підбірку «${item.name}» збережено`);
   };
 
   const handleDelete = (id: string) => {
@@ -156,10 +152,7 @@ export function SavedSearches({
   const applyItem = (item: SavedSearchItem) => {
     onApplyPreset(item.filters);
     setOpen(false);
-    toast({
-      title: `Застосовано: ${item.name}`,
-      durationMs: 2500,
-    });
+    toast(`Застосовано: ${item.name}`);
   };
 
   return (
@@ -169,7 +162,7 @@ export function SavedSearches({
           <Button
             variant="outline"
             size="sm"
-            className="h-8 gap-1.5"
+            className="gap-1.5"
             title="Швидкі та збережені підбірки фільтрів"
           />
         }
@@ -180,20 +173,22 @@ export function SavedSearches({
 
       <PopoverContent align="end" className="w-76 space-y-2.5 p-2.5">
         <div className="space-y-1">
-          <div className="flex items-center gap-1.5 px-1.5 text-[11px] font-medium text-muted-foreground">
-            <Sparkles className="h-3 w-3" />
+          <div className="flex items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
+            <Sparkles className="size-3" />
             <span>Швидкі підбірки</span>
           </div>
-          <div className="space-y-0.5">
+          <div className="flex flex-col gap-0.5">
             {BUILTIN_PRESETS.map((preset) => (
-              <button
+              <Button
                 key={preset.id}
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => applyItem(preset)}
-                className="flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                className="justify-start font-normal"
               >
                 <span className="truncate">{preset.name}</span>
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -202,30 +197,31 @@ export function SavedSearches({
           <>
             <Separator />
             <div className="space-y-1">
-              <div className="px-1.5 text-[11px] font-medium text-muted-foreground">
+              <div className="px-2 text-xs font-medium text-muted-foreground">
                 Мої збережені ({customItems.length})
               </div>
-              <div className="max-h-40 space-y-0.5 overflow-y-auto">
+              <div className="flex max-h-40 flex-col gap-0.5 overflow-y-auto">
                 {customItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className="group flex items-center gap-1 rounded-md px-1 hover:bg-muted"
-                  >
-                    <button
+                  <div key={item.id} className="flex items-center gap-1">
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="sm"
                       onClick={() => applyItem(item)}
-                      className="min-w-0 flex-1 cursor-pointer truncate px-1 py-1.5 text-left text-xs font-medium text-foreground"
+                      className="min-w-0 flex-1 justify-start font-normal"
                     >
-                      {item.name}
-                    </button>
-                    <button
+                      <span className="truncate">{item.name}</span>
+                    </Button>
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-xs"
                       aria-label={`Видалити підбірку ${item.name}`}
                       onClick={() => handleDelete(item.id)}
-                      className="cursor-pointer rounded p-1 text-muted-foreground opacity-60 transition-opacity hover:text-destructive group-hover:opacity-100"
+                      className="text-muted-foreground hover:text-destructive"
                     >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                      <Trash2 className="size-3.5" />
+                    </Button>
                   </div>
                 ))}
               </div>
@@ -236,10 +232,10 @@ export function SavedSearches({
         <Separator />
 
         <form onSubmit={handleSaveCurrent} className="space-y-1.5">
-          <div className="px-1 text-[11px] text-muted-foreground">
+          <div className="px-1 text-xs text-muted-foreground">
             {activeFilterCount > 0
-              ? `Зберегти поточний пошук (${activeFilterCount} фільтр.)`
-              : "Оберіть фільтри, щоб зберегти власну підбірку"}
+              ? `Зберегти поточний пошук (${activeFilterCount})`
+              : "Оберіть фільтри, щоб зберегти підбірку"}
           </div>
           <div className="flex items-center gap-1.5">
             <Input
@@ -254,9 +250,8 @@ export function SavedSearches({
               type="submit"
               size="xs"
               disabled={activeFilterCount === 0 || !draftName.trim()}
-              className="h-7 gap-1 px-2"
             >
-              <Plus className="h-3 w-3" />
+              <Plus className="size-3" />
               Зберегти
             </Button>
           </div>

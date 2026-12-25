@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   Command,
+  CommandDialog,
   CommandEmpty,
   CommandGroup,
   CommandInput,
@@ -35,6 +36,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { LVIV_DISTRICTS } from "@/types/flat";
 
 interface CommandPaletteProps {
@@ -160,171 +162,150 @@ export function CommandPalette({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent
-          showCloseButton={false}
-          className="top-[18%] max-w-xl translate-y-0 overflow-hidden rounded-xl border border-border/80 bg-popover p-0 shadow-2xl sm:max-w-xl"
-        >
-          <DialogHeader className="sr-only">
-            <DialogTitle>Швидкий перехід та команди</DialogTitle>
-            <DialogDescription>
-              Пошук сторінок, районів, пресетів фільтрів та дій
-            </DialogDescription>
-          </DialogHeader>
+      <CommandDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title="Швидкий перехід та команди"
+        description="Пошук сторінок, районів, пресетів фільтрів та дій"
+        className="sm:max-w-lg"
+      >
+        <Command>
+          <CommandInput placeholder="Перейти до сторінки, району або фільтру..." />
+          <CommandList>
+            <CommandEmpty>Нічого не знайдено.</CommandEmpty>
 
-          <Command className="rounded-xl bg-popover">
-            <CommandInput placeholder="Перейти до сторінки, району або фільтру..." />
-            <CommandList className="max-h-[380px]">
-              <CommandEmpty>Нічого не знайдено.</CommandEmpty>
+            <CommandGroup heading="Сторінки">
+              <CommandItem onSelect={() => navigateTo("/")}>
+                <Building2 />
+                <span>Пошук квартир</span>
+                <CommandShortcut>/</CommandShortcut>
+              </CommandItem>
+              <CommandItem onSelect={() => navigateTo("/queue?tab=ai")}>
+                <Layers />
+                <span>Черга Gemini AI</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigateTo("/queue?tab=incoming")}>
+                <Inbox />
+                <span>Нові оголошення (тріаж)</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigateTo("/saved")}>
+                <Heart />
+                <span>Збережені та порівняння</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigateTo("/streets")}>
+                <MapPin />
+                <span>Редактор вулиць та зони</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigateTo("/analysis")}>
+                <BarChart3 />
+                <span>Аналітика та тренди ринку</span>
+              </CommandItem>
+            </CommandGroup>
 
-              <CommandGroup heading="Сторінки">
-                <CommandItem onSelect={() => navigateTo("/")}>
-                  <Building2 className="h-4 w-4 text-muted-foreground" />
-                  <span>Пошук квартир</span>
-                  <CommandShortcut>/</CommandShortcut>
-                </CommandItem>
-                <CommandItem onSelect={() => navigateTo("/queue?tab=ai")}>
-                  <Layers className="h-4 w-4 text-indigo-500" />
-                  <span>Черга Gemini AI</span>
-                </CommandItem>
-                <CommandItem onSelect={() => navigateTo("/queue?tab=incoming")}>
-                  <Inbox className="h-4 w-4 text-muted-foreground" />
-                  <span>Нові оголошення (тріаж)</span>
-                </CommandItem>
-                <CommandItem onSelect={() => navigateTo("/saved")}>
-                  <Heart className="h-4 w-4 text-rose-500" />
-                  <span>Збережені та порівняння</span>
-                </CommandItem>
-                <CommandItem onSelect={() => navigateTo("/streets")}>
-                  <MapPin className="h-4 w-4 text-emerald-500" />
-                  <span>Редактор вулиць та зони</span>
-                </CommandItem>
-                <CommandItem onSelect={() => navigateTo("/analysis")}>
-                  <BarChart3 className="h-4 w-4 text-muted-foreground" />
-                  <span>Аналітика та тренди ринку</span>
-                </CommandItem>
-              </CommandGroup>
+            <CommandSeparator />
 
-              <CommandSeparator />
-
-              <CommandGroup heading="Швидкі підбірки">
-                {SMART_PRESETS.map((preset) => {
-                  const Icon = preset.icon;
-                  return (
-                    <CommandItem
-                      key={preset.href}
-                      onSelect={() => navigateTo(preset.href)}
-                    >
-                      <Icon className="h-4 w-4 text-muted-foreground" />
-                      <span>{preset.label}</span>
-                    </CommandItem>
-                  );
-                })}
-              </CommandGroup>
-
-              <CommandSeparator />
-
-              <CommandGroup heading="Райони Львова">
-                {LVIV_DISTRICTS.map((district) => (
+            <CommandGroup heading="Швидкі підбірки">
+              {SMART_PRESETS.map((preset) => {
+                const Icon = preset.icon;
+                return (
                   <CommandItem
-                    key={district}
-                    value={`район ${district}`}
-                    onSelect={() =>
-                      navigateTo(
-                        `/?districts=${encodeURIComponent(district)}`
-                      )
-                    }
+                    key={preset.href}
+                    onSelect={() => navigateTo(preset.href)}
                   >
-                    <MapPin className="h-4 w-4 text-muted-foreground" />
-                    <span>{district} район</span>
+                    <Icon />
+                    <span>{preset.label}</span>
                   </CommandItem>
-                ))}
-              </CommandGroup>
+                );
+              })}
+            </CommandGroup>
 
-              <CommandSeparator />
+            <CommandSeparator />
 
-              <CommandGroup heading="Дії">
+            <CommandGroup heading="Райони Львова">
+              {LVIV_DISTRICTS.map((district) => (
                 <CommandItem
-                  onSelect={() => {
-                    onOpenChange(false);
-                    onTriggerSync();
-                  }}
+                  key={district}
+                  value={`район ${district}`}
+                  onSelect={() =>
+                    navigateTo(`/?districts=${encodeURIComponent(district)}`)
+                  }
                 >
-                  <RefreshCw className="h-4 w-4 text-muted-foreground" />
-                  <span>Оновити оголошення з LUN</span>
+                  <MapPin />
+                  <span>{district} район</span>
                 </CommandItem>
-                <CommandItem
-                  onSelect={() => {
-                    onToggleTheme();
-                    onOpenChange(false);
-                  }}
-                >
-                  {dark ? (
-                    <Sun className="h-4 w-4 text-amber-500" />
-                  ) : (
-                    <Moon className="h-4 w-4 text-indigo-500" />
-                  )}
-                  <span>
-                    {dark
-                      ? "Перемкнути на світлу тему"
-                      : "Перемкнути на темну тему"}
-                  </span>
-                </CommandItem>
-                <CommandItem
-                  onSelect={() => {
-                    onOpenChange(false);
-                    onShortcutsOpenChange(true);
-                  }}
-                >
-                  <Keyboard className="h-4 w-4 text-muted-foreground" />
-                  <span>Показати гарячі клавіші</span>
-                  <CommandShortcut>?</CommandShortcut>
-                </CommandItem>
-              </CommandGroup>
-            </CommandList>
-          </Command>
-        </DialogContent>
-      </Dialog>
+              ))}
+            </CommandGroup>
+
+            <CommandSeparator />
+
+            <CommandGroup heading="Дії">
+              <CommandItem
+                onSelect={() => {
+                  onOpenChange(false);
+                  onTriggerSync();
+                }}
+              >
+                <RefreshCw />
+                <span>Оновити оголошення з LUN</span>
+              </CommandItem>
+              <CommandItem
+                onSelect={() => {
+                  onToggleTheme();
+                  onOpenChange(false);
+                }}
+              >
+                {dark ? <Sun /> : <Moon />}
+                <span>
+                  {dark
+                    ? "Перемкнути на світлу тему"
+                    : "Перемкнути на темну тему"}
+                </span>
+              </CommandItem>
+              <CommandItem
+                onSelect={() => {
+                  onOpenChange(false);
+                  onShortcutsOpenChange(true);
+                }}
+              >
+                <Keyboard />
+                <span>Показати гарячі клавіші</span>
+                <CommandShortcut>?</CommandShortcut>
+              </CommandItem>
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </CommandDialog>
 
       <Dialog open={shortcutsOpen} onOpenChange={onShortcutsOpenChange}>
-        <DialogContent className="max-w-lg rounded-xl border border-border/80 bg-popover p-5 sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-              <Keyboard className="h-4 w-4 text-muted-foreground" />
+            <DialogTitle className="flex items-center gap-2">
+              <Keyboard className="size-4 text-muted-foreground" />
               Гарячі клавіші
             </DialogTitle>
-            <DialogDescription className="text-xs">
+            <DialogDescription>
               Швидка навігація без миші по всьому застосунку
             </DialogDescription>
           </DialogHeader>
 
-          <div className="mt-2 space-y-4">
+          <div className="space-y-4">
             {SHORTCUT_GROUPS.map((group) => (
               <div key={group.title} className="space-y-2">
-                <div className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                <div className="text-xs font-medium text-muted-foreground">
                   {group.title}
                 </div>
-                <div className="divide-y divide-border/60 rounded-lg border border-border/70 bg-card/60">
+                <div className="divide-y rounded-lg border">
                   {group.items.map((item) => (
                     <div
                       key={item.label}
                       className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
                     >
-                      <span className="text-foreground">{item.label}</span>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {item.keys.map((k, idx) => (
-                          <React.Fragment key={k}>
-                            {idx > 0 && (
-                              <span className="text-[10px] text-muted-foreground">
-                                /
-                              </span>
-                            )}
-                            <kbd className="inline-flex min-w-6 items-center justify-center rounded border border-border/80 bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
-                              {k}
-                            </kbd>
-                          </React.Fragment>
+                      <span>{item.label}</span>
+                      <KbdGroup>
+                        {item.keys.map((k) => (
+                          <Kbd key={k}>{k}</Kbd>
                         ))}
-                      </div>
+                      </KbdGroup>
                     </div>
                   ))}
                 </div>

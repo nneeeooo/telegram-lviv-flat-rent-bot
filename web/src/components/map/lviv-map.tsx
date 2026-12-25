@@ -13,9 +13,9 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type MouseEvent,
 } from "react";
+import { useTheme } from "next-themes";
 import MapGL, {
   Layer,
   Marker,
@@ -254,28 +254,6 @@ const LAYER_PAINTS: Record<"light" | "dark", ThemeLayerPaints> = {
     },
   },
 };
-
-function subscribeDarkMode(onStoreChange: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener("flats-theme-change", onStoreChange);
-  const observer = new MutationObserver(onStoreChange);
-  observer.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class"],
-  });
-  return () => {
-    window.removeEventListener("flats-theme-change", onStoreChange);
-    observer.disconnect();
-  };
-}
-
-function getDarkModeSnapshot(): boolean {
-  return document.documentElement.classList.contains("dark");
-}
-
-function getDarkModeServerSnapshot(): boolean {
-  return false;
-}
 
 function formatMarkerPrice(
   flat: FlatListing,
@@ -703,11 +681,8 @@ export const LvivMap = memo(function LvivMap({
     tier: string;
   } | null>(null);
 
-  const isDark = useSyncExternalStore(
-    subscribeDarkMode,
-    getDarkModeSnapshot,
-    getDarkModeServerSnapshot
-  );
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
 
   const paints = isDark ? LAYER_PAINTS.dark : LAYER_PAINTS.light;
 

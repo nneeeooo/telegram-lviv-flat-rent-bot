@@ -3,8 +3,9 @@
 import * as React from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowDown,
@@ -43,6 +44,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { AiOverview } from "@/components/flats/ai-overview";
 import { FlatPhoto } from "@/components/flats/flat-photo";
@@ -61,7 +63,6 @@ import {
   getScoreMeta,
   isGeminiChecked,
 } from "@/components/flats/flat-utils";
-import { useToast } from "@/components/toast-provider";
 
 const LvivMap = dynamic(() => import("@/components/map/lviv-map"), {
   ssr: false,
@@ -201,7 +202,7 @@ export default function FlatDetailPage() {
     },
   });
 
-  const { toast } = useToast();
+  const router = useRouter();
   const autoMarkedIdRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
@@ -250,8 +251,8 @@ export default function FlatDetailPage() {
   if (isLoading) {
     return (
       <div className="mx-auto max-w-5xl space-y-4 p-4">
-        <div className="h-8 w-40 animate-pulse rounded bg-muted" />
-        <div className="h-96 animate-pulse rounded-xl bg-muted" />
+        <Skeleton className="h-8 w-40" />
+        <Skeleton className="h-96 w-full rounded-xl" />
       </div>
     );
   }
@@ -574,10 +575,11 @@ export default function FlatDetailPage() {
             onRecheck={() => {
               recheckMutation.mutate(undefined, {
                 onSuccess: () =>
-                  toast({
-                    tone: "success",
-                    title: "Додано в чергу Gemini AI",
-                    href: { label: "Черга AI", to: "/queue?tab=ai" },
+                  toast.success("Додано в чергу Gemini AI", {
+                    action: {
+                      label: "Черга AI",
+                      onClick: () => router.push("/queue?tab=ai"),
+                    },
                   }),
               });
             }}
