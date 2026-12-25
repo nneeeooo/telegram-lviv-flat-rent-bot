@@ -191,3 +191,78 @@ export function formatPublishedDate(iso: string): string {
     minute: "2-digit",
   });
 }
+
+export function formatRelativeDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const now = Date.now();
+  const diffMs = now - date.getTime();
+  if (diffMs < 0) return formatPublishedDate(iso);
+
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 2) return "Щойно";
+  if (mins < 60) return `${mins} хв тому`;
+
+  const hours = Math.floor(mins / 60);
+  if (hours < 6) return `${hours} год тому`;
+
+  const nowDate = new Date(now);
+  const timeStr = date.toLocaleTimeString("uk-UA", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+
+  const isSameDay =
+    date.getFullYear() === nowDate.getFullYear() &&
+    date.getMonth() === nowDate.getMonth() &&
+    date.getDate() === nowDate.getDate();
+  if (isSameDay) return `Сьогодні, ${timeStr}`;
+
+  const yesterday = new Date(nowDate);
+  yesterday.setDate(nowDate.getDate() - 1);
+  const isYesterday =
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate();
+  if (isYesterday) return `Вчора, ${timeStr}`;
+
+  return formatPublishedDate(iso);
+}
+
+export function estimateMoveInCost(
+  flat: Pick<FlatListing, "priceUah" | "seller">
+): {
+  depositUah: number;
+  commissionMinUah: number;
+  commissionMaxUah: number;
+  totalMinUah: number;
+  totalMaxUah: number;
+  label: string;
+} {
+  const rent = Math.max(0, Math.round(flat.priceUah));
+  const depositUah = rent;
+  if (flat.seller === "owner") {
+    return {
+      depositUah,
+      commissionMinUah: 0,
+      commissionMaxUah: 0,
+      totalMinUah: rent * 2,
+      totalMaxUah: rent * 2,
+      label: "Власник · без комісії (1 міс. + завдаток)",
+    };
+  }
+  const commissionMinUah = Math.round(rent * 0.5);
+  const commissionMaxUah = rent;
+  return {
+    depositUah,
+    commissionMinUah,
+    commissionMaxUah,
+    totalMinUah: rent * 2 + commissionMinUah,
+    totalMaxUah: rent * 2 + commissionMaxUah,
+    label:
+      flat.seller === "agency"
+        ? "Ріелтор · 1 міс. + завдаток + комісія 50–100%"
+        : "1 міс. + завдаток + можлива комісія 50–100%",
+  };
+}

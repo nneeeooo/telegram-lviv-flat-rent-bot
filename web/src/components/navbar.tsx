@@ -11,12 +11,14 @@ import {
   Check,
   Heart,
   Home,
+  Keyboard,
   Layers,
   LogIn,
   LogOut,
   MapPin,
   Moon,
   RefreshCw,
+  Search,
   Sun,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -35,6 +37,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { GeminiIcon } from "@/components/flats/gemini-badge";
+import { CommandPalette } from "@/components/command-palette";
+import { useToast } from "@/components/toast-provider";
 
 const NAV_ITEMS = [
   { href: "/", label: "Пошук", icon: Building2 },
@@ -71,8 +75,11 @@ export const Navbar = React.memo(function Navbar() {
   const pathname = usePathname();
   const isLoginPage = pathname === "/login";
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [dark, setDark] = React.useState(false);
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const [syncFeedback, setSyncFeedback] = React.useState<SyncFeedback | null>(
     null
   );
@@ -155,12 +162,24 @@ export const Navbar = React.memo(function Navbar() {
         type: "success",
         text: `Оновлено: ${res.synced ?? 0} кв.`,
       });
+      toast({
+        tone: "success",
+        title: `Синхронізовано з LUN: ${res.synced ?? 0} кв.`,
+      });
       scheduleFeedbackClear(4000);
     },
     onError: () => {
       setSyncFeedback({
         type: "error",
         text: "Помилка оновлення",
+      });
+      toast({
+        tone: "error",
+        title: "Не вдалося оновити оголошення з LUN",
+        action: {
+          label: "Повторити",
+          onClick: () => syncMutation.mutate(),
+        },
       });
       scheduleFeedbackClear(5500);
     },
@@ -270,7 +289,37 @@ export const Navbar = React.memo(function Navbar() {
           </nav>
         </div>
 
-        <div className="flex shrink-0 items-center">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            title="Швидкі команди (Ctrl+K)"
+            aria-label="Швидкі команди (Ctrl+K)"
+            className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Швидкий перехід...</span>
+            <kbd className="hidden rounded border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground sm:inline">
+              Ctrl K
+            </kbd>
+          </button>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => setShortcutsOpen(true)}
+                  aria-label="Гарячі клавіші (?)"
+                  className="hidden h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
+                />
+              }
+            >
+              <Keyboard className="h-4 w-4" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Гарячі клавіші (?)</TooltipContent>
+          </Tooltip>
+
           {user ? (
             <Popover open={menuOpen} onOpenChange={setMenuOpen}>
               <PopoverTrigger
@@ -411,6 +460,16 @@ export const Navbar = React.memo(function Navbar() {
           )}
         </div>
       </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        shortcutsOpen={shortcutsOpen}
+        onShortcutsOpenChange={setShortcutsOpen}
+        dark={dark}
+        onToggleTheme={toggleTheme}
+        onTriggerSync={() => syncMutation.mutate()}
+      />
     </header>
   );
 });
