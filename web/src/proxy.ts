@@ -4,6 +4,7 @@ import {
   getPublicOrigin,
   isAuthEnforced,
   sanitizeNextPath,
+  verifyBearerToken,
   verifySessionToken,
 } from "@/lib/auth";
 
@@ -12,6 +13,11 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/api/ingest",
   "/api/sync/lun",
   "/favicon.ico",
+]);
+
+const BEARER_ALLOWED_PATHS = new Set([
+  "/api/ai-queue/process",
+  "/api/ai-queue/reset-chat",
 ]);
 
 const PUBLIC_PREFIXES = [
@@ -35,6 +41,15 @@ export async function proxy(request: NextRequest) {
 
   const { pathname, search } = request.nextUrl;
   if (isPublicPath(pathname)) {
+    return NextResponse.next();
+  }
+
+  const normalizedPath =
+    pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  if (
+    BEARER_ALLOWED_PATHS.has(normalizedPath) &&
+    verifyBearerToken(request, process.env.INGEST_TOKEN)
+  ) {
     return NextResponse.next();
   }
 

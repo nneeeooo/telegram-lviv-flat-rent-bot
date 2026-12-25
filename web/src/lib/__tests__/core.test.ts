@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
+import { computeFlatScoreAfterAi } from "../ai-worker";
 import {
   getPublicOrigin,
   isRequestHttps,
@@ -813,5 +814,170 @@ describe("API routes validation and photo path safety", () => {
       if (prevToken !== undefined) process.env.INGEST_TOKEN = prevToken;
       else delete process.env.INGEST_TOKEN;
     }
+  });
+
+  test("computeFlatScoreAfterAi scores features on 1..5 scale and clamps internet_photo scams", () => {
+    const greatScore = computeFlatScoreAfterAi(
+      {
+        priceUah: 18000,
+        heating: "individual",
+        seller: "owner",
+        rooms: 2,
+        newAccount: false,
+      },
+      {
+        internet_photo: false,
+        remont: "novobudova",
+        double_bed: "yes",
+        bathtub: "bathtub",
+        washing_machine: "front_load",
+        rooms: { rooms_shown: 2, bathroom: true, kitchen: true, balcony: true },
+        notes: ["світла"],
+      }
+    );
+    expect(greatScore).toBe(5);
+
+    const scamScore = computeFlatScoreAfterAi(
+      {
+        priceUah: 15000,
+        heating: "individual",
+        seller: "owner",
+        rooms: 2,
+        newAccount: false,
+      },
+      {
+        internet_photo: true,
+        remont: "novobudova",
+        double_bed: "yes",
+        bathtub: "bathtub",
+        washing_machine: "front_load",
+        rooms: { rooms_shown: 2, bathroom: true, kitchen: true, balcony: true },
+        notes: ["рендер"],
+      }
+    );
+    expect(scamScore).toBe(1);
+  });
+
+  test("proxy allows INGEST_TOKEN bearer on AI queue worker control routes", async () => {
+    const prevToken = process.env.INGEST_TOKEN;
+    const prevAuthRequired = process.env.AUTH_REQUIRED;
+    process.env.INGEST_TOKEN = "worker-token-abc";
+    process.env.AUTH_REQUIRED = "1";
+
+    try {
+      for (const pathname of [
+        "/api/ai-queue/reset-chat?init=1",
+        "/api/ai-queue/process",
+      ]) {
+        const unauthRes = await proxy(
+          new NextRequest(`http://localhost:3001${pathname}`, {
+            method: "POST",
+          })
+        );
+        expect(unauthRes.status).toBe(401);
+
+        const wrongRes = await proxy(
+          new NextRequest(`http://localhost:3001${pathname}`, {
+            method: "POST",
+            headers: { authorization: "Bearer wrong-token" },
+          })
+        );
+        expect(wrongRes.status).toBe(401);
+
+        const okRes = await proxy(
+          new NextRequest(`http://localhost:3001${pathname}`, {
+            method: "POST",
+            headers: { authorization: "Bearer worker-token-abc" },
+          })
+        );
+        expect(okRes.status).toBe(200);
+      }
+    } finally {
+      if (prevToken !== undefined) process.env.INGEST_TOKEN = prevToken;
+      else delete process.env.INGEST_TOKEN;
+      if (prevAuthRequired !== undefined)
+        process.env.AUTH_REQUIRED = prevAuthRequired;
+      else delete process.env.AUTH_REQUIRED;
+    }
+  });
+
+  test("upsertListing preserves existing Gemini AI fields on non-AI sync updates", async () => {
+    resetMemoryStore();
+    const base = {
+      id: "lun:preserve-ai-1",
+      externalId: "preserve-ai-1",
+      source: "lun" as const,
+      sourceLabel: "LUN",
+      url: "https://lun.ua/rent/preserve-ai-1",
+      title: "2-кімнатна квартира",
+      priceAmount: 20000,
+      priceCurrency: "UAH" as const,
+      priceUah: 20000,
+      priceUsd: 482,
+      street: "вулиця Євгена Коновальця",
+      house: "10",
+      district: "Франківський",
+      inZone: true,
+      lat: 49.8295,
+      lon: 24.005,
+      rooms: 2,
+      studio: false,
+      floor: 3,
+      floorsTotal: 5,
+      area: 54,
+      heating: "individual" as const,
+      seller: "owner" as const,
+      phone: "+380671112233",
+      publishedAt: new Date().toISOString(),
+      internetPhoto: false,
+      newAccount: false,
+      missingFields: [] as string[],
+      rawText: "Чудова квартира",
+      photos: ["https://cdn.example.com/flat-1.jpg"],
+    };
+
+    await upsertListing({
+      ...base,
+      score: 5,
+      remont: "novobudova",
+      doubleBed: "yes",
+      bathtub: "bathtub",
+      washingMachine: "front_load",
+      roomsShown: 2,
+      hasKitchen: true,
+      hasBathroom: true,
+      hasBalcony: true,
+      geminiNotes: ["світла квартира", "велика ванна"],
+    });
+
+    // Simulate 15m LUN sync payload without Gemini fields
+    await upsertListing({
+      ...base,
+      priceAmount: 19500,
+      priceUah: 19500,
+      heating: "unknown",
+      seller: "unknown",
+      score: 3,
+      remont: "unknown",
+      doubleBed: "unknown",
+      bathtub: "unknown",
+      washingMachine: "unknown",
+      roomsShown: 0,
+      hasKitchen: false,
+      hasBathroom: false,
+      hasBalcony: false,
+      geminiNotes: [],
+    });
+
+    const saved = await getFlatById("lun:preserve-ai-1");
+    expect(saved?.priceUah).toBe(19500);
+    expect(saved?.remont).toBe("novobudova");
+    expect(saved?.doubleBed).toBe("yes");
+    expect(saved?.bathtub).toBe("bathtub");
+    expect(saved?.washingMachine).toBe("front_load");
+    expect(saved?.geminiNotes).toEqual(["світла квартира", "велика ванна"]);
+    expect(saved?.score).toBe(5);
+    expect(saved?.heating).toBe("individual");
+    expect(saved?.seller).toBe("owner");
   });
 });

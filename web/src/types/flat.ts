@@ -132,9 +132,23 @@ export interface AiQueueStats {
   totalListings: number;
 }
 
+export interface AiWorkerStatus {
+  configured: boolean;
+  running: boolean;
+  currentListingId: string | null;
+  conversationId: string | null;
+  chatCreatedAt: string | null;
+  callsInChat: number;
+  rateRemaining: number;
+  rateLimit: number;
+  lastError: string | null;
+  lastRunAt: string | null;
+}
+
 export interface AiQueueResponse {
   active: AiQueueJob[];
   history: AiQueueJob[];
   unchecked: FlatListing[];
   stats: AiQueueStats;
+  worker?: AiWorkerStatus;
 }

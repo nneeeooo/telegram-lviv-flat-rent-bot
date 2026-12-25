@@ -1172,10 +1172,58 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
       existing && existing.priceUah !== input.priceUah
         ? existing.priceUah
         : existing?.previousPriceUah ?? null;
+    const keepExistingAi = Boolean(
+      existing && isGeminiChecked(existing) && !isGeminiChecked(input)
+    );
     const merged: FlatListing = {
       ...input,
       id: existing?.id ?? input.id,
       previousPriceUah,
+      street: input.street ?? existing?.street ?? null,
+      house: input.house ?? existing?.house ?? null,
+      lat: input.lat ?? existing?.lat ?? null,
+      lon: input.lon ?? existing?.lon ?? null,
+      rooms: input.rooms ?? existing?.rooms ?? null,
+      floor: input.floor ?? existing?.floor ?? null,
+      floorsTotal: input.floorsTotal ?? existing?.floorsTotal ?? null,
+      area: input.area ?? existing?.area ?? null,
+      heating:
+        input.heating !== "unknown"
+          ? input.heating
+          : existing?.heating ?? input.heating,
+      seller:
+        input.seller !== "unknown"
+          ? input.seller
+          : existing?.seller ?? input.seller,
+      phone: input.phone ?? existing?.phone ?? null,
+      score: keepExistingAi && existing ? existing.score : input.score,
+      internetPhoto:
+        keepExistingAi && existing
+          ? existing.internetPhoto
+          : input.internetPhoto,
+      remont: keepExistingAi && existing ? existing.remont : input.remont,
+      doubleBed:
+        keepExistingAi && existing ? existing.doubleBed : input.doubleBed,
+      bathtub: keepExistingAi && existing ? existing.bathtub : input.bathtub,
+      washingMachine:
+        keepExistingAi && existing
+          ? existing.washingMachine
+          : input.washingMachine,
+      roomsShown:
+        keepExistingAi && existing ? existing.roomsShown : input.roomsShown,
+      hasKitchen:
+        keepExistingAi && existing ? existing.hasKitchen : input.hasKitchen,
+      hasBathroom:
+        keepExistingAi && existing ? existing.hasBathroom : input.hasBathroom,
+      hasBalcony:
+        keepExistingAi && existing ? existing.hasBalcony : input.hasBalcony,
+      geminiNotes:
+        keepExistingAi && existing ? existing.geminiNotes : input.geminiNotes,
+      missingFields:
+        keepExistingAi && existing
+          ? existing.missingFields
+          : input.missingFields,
+      rawText: input.rawText || existing?.rawText || "",
       publishedAt: existing?.publishedAt ?? publishedAt.toISOString(),
       createdAt: existing?.createdAt ?? createdAt.toISOString(),
       status: existing?.status ?? "new",
@@ -1194,11 +1242,7 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
 
   await db.transaction(async (tx) => {
     const [existingById] = await tx
-      .select({
-        id: listings.id,
-        priceUah: listings.priceUah,
-        priceUsd: listings.priceUsd,
-      })
+      .select()
       .from(listings)
       .where(eq(listings.id, input.id))
       .limit(1);
@@ -1207,11 +1251,7 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
       existingById ??
       (
         await tx
-          .select({
-            id: listings.id,
-            priceUah: listings.priceUah,
-            priceUsd: listings.priceUsd,
-          })
+          .select()
           .from(listings)
           .where(
             and(
@@ -1237,6 +1277,32 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
       });
     }
 
+    const existingHasAi = Boolean(
+      existingRow &&
+        isGeminiChecked({
+          remont: existingRow.remont as Remont,
+          doubleBed: existingRow.doubleBed as BedStatus,
+          bathtub: existingRow.bathtub as BathtubStatus,
+          washingMachine: existingRow.washingMachine as WashingMachineStatus,
+          geminiNotes: existingRow.geminiNotes ?? [],
+          internetPhoto: existingRow.internetPhoto,
+        })
+    );
+    const keepExistingAi = existingHasAi && !isGeminiChecked(input);
+
+    const mergedHeating =
+      input.heating !== "unknown"
+        ? input.heating
+        : existingRow?.heating ?? input.heating;
+    const mergedSeller =
+      input.seller !== "unknown"
+        ? input.seller
+        : existingRow?.seller ?? input.seller;
+    const mergedArea = input.area ?? existingRow?.area ?? null;
+    const mergedFloorsTotal =
+      input.floorsTotal ?? existingRow?.floorsTotal ?? null;
+    const mergedPhone = input.phone ?? existingRow?.phone ?? null;
+
     await tx
       .insert(listings)
       .values({
@@ -1259,11 +1325,11 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
         rooms: input.rooms,
         studio: input.studio,
         floor: input.floor,
-        floorsTotal: input.floorsTotal,
-        area: input.area,
-        heating: input.heating,
-        seller: input.seller,
-        phone: input.phone,
+        floorsTotal: mergedFloorsTotal,
+        area: mergedArea,
+        heating: mergedHeating,
+        seller: mergedSeller,
+        phone: mergedPhone,
         publishedAt,
         createdAt,
         score: input.score,
@@ -1292,34 +1358,63 @@ export async function upsertListing(input: UpsertListingInput): Promise<FlatList
           priceCurrency: input.priceCurrency,
           priceUah: input.priceUah,
           priceUsd: input.priceUsd,
-          street: input.street,
-          house: input.house,
+          street: input.street ?? existingRow?.street ?? null,
+          house: input.house ?? existingRow?.house ?? null,
           district: input.district,
           inZone: input.inZone,
-          lat: input.lat,
-          lon: input.lon,
-          rooms: input.rooms,
+          lat: input.lat ?? existingRow?.lat ?? null,
+          lon: input.lon ?? existingRow?.lon ?? null,
+          rooms: input.rooms ?? existingRow?.rooms ?? null,
           studio: input.studio,
-          floor: input.floor,
-          floorsTotal: input.floorsTotal,
-          area: input.area,
-          heating: input.heating,
-          seller: input.seller,
-          phone: input.phone,
-          score: input.score,
-          internetPhoto: input.internetPhoto,
+          floor: input.floor ?? existingRow?.floor ?? null,
+          floorsTotal: mergedFloorsTotal,
+          area: mergedArea,
+          heating: mergedHeating,
+          seller: mergedSeller,
+          phone: mergedPhone,
+          score: keepExistingAi && existingRow ? existingRow.score : input.score,
+          internetPhoto:
+            keepExistingAi && existingRow
+              ? existingRow.internetPhoto
+              : input.internetPhoto,
           newAccount: input.newAccount,
-          remont: input.remont,
-          doubleBed: input.doubleBed,
-          bathtub: input.bathtub,
-          washingMachine: input.washingMachine,
-          roomsShown: input.roomsShown,
-          hasKitchen: input.hasKitchen,
-          hasBathroom: input.hasBathroom,
-          hasBalcony: input.hasBalcony,
-          geminiNotes: input.geminiNotes,
-          missingFields: input.missingFields,
-          rawText: input.rawText,
+          remont:
+            keepExistingAi && existingRow ? existingRow.remont : input.remont,
+          doubleBed:
+            keepExistingAi && existingRow
+              ? existingRow.doubleBed
+              : input.doubleBed,
+          bathtub:
+            keepExistingAi && existingRow ? existingRow.bathtub : input.bathtub,
+          washingMachine:
+            keepExistingAi && existingRow
+              ? existingRow.washingMachine
+              : input.washingMachine,
+          roomsShown:
+            keepExistingAi && existingRow
+              ? existingRow.roomsShown
+              : input.roomsShown,
+          hasKitchen:
+            keepExistingAi && existingRow
+              ? existingRow.hasKitchen
+              : input.hasKitchen,
+          hasBathroom:
+            keepExistingAi && existingRow
+              ? existingRow.hasBathroom
+              : input.hasBathroom,
+          hasBalcony:
+            keepExistingAi && existingRow
+              ? existingRow.hasBalcony
+              : input.hasBalcony,
+          geminiNotes:
+            keepExistingAi && existingRow
+              ? existingRow.geminiNotes
+              : input.geminiNotes,
+          missingFields:
+            keepExistingAi && existingRow
+              ? existingRow.missingFields
+              : input.missingFields,
+          rawText: input.rawText || existingRow?.rawText || "",
         },
       });
 

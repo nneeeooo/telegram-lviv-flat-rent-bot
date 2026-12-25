@@ -24,6 +24,7 @@ import {
   Inbox,
   Loader2,
   MapPin,
+  MessageSquarePlus,
   Play,
   RefreshCw,
   Search,
@@ -31,7 +32,10 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Empty,
@@ -51,6 +55,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GeminiBadge, GeminiIcon } from "@/components/flats/gemini-badge";
 import { SourceLogo } from "@/components/flats/source-badge";
@@ -287,6 +292,7 @@ function QueueContent() {
   const activeJobs = aiData?.active ?? EMPTY_JOBS;
   const historyJobs = aiData?.history ?? EMPTY_JOBS;
   const uncheckedFlats = aiData?.unchecked ?? EMPTY_FLATS;
+  const worker = aiData?.worker;
   const stats = aiData?.stats ?? {
     pending: 0,
     processing: 0,
@@ -721,6 +727,55 @@ function QueueContent() {
     setUncheckedDistrict("all");
   };
 
+  const resetChatMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/ai-queue/reset-chat?init=1", {
+        method: "POST",
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        conversationId?: string | null;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || "Не вдалося перестворити чат agy");
+      }
+      return data;
+    },
+    onSuccess: (data) => {
+      invalidateAll();
+      showFeedback(
+        "success",
+        data.conversationId
+          ? `Створено новий чат agy (${data.conversationId.slice(0, 8)})`
+          : "Сесію agy скинуто — новий чат створиться на наступному запиті"
+      );
+    },
+    onError: (err) => {
+      showFeedback(
+        "error",
+        err instanceof Error
+          ? err.message
+          : "Не вдалося перестворити чат agy."
+      );
+    },
+  });
+
+  const kickWorkerMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/ai-queue/process", { method: "POST" });
+      if (!res.ok) throw new Error("Не вдалося запустити воркер");
+      return res.json();
+    },
+    onSuccess: () => {
+      invalidateAll();
+      showFeedback("success", "Воркер AI запущено");
+    },
+    onError: () => {
+      showFeedback("error", "Не вдалося запустити обробку черги.");
+    },
+  });
+
   const pendingSingleId = enqueueSingleMutation.isPending
     ? enqueueSingleMutation.variables
     : null;
@@ -741,7 +796,7 @@ function QueueContent() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {lastUpdatedAt > 0 && (
             <span className="text-xs text-muted-foreground tabular-nums">
               Оновлено о {formatUpdatedTime(lastUpdatedAt)}
@@ -750,13 +805,41 @@ function QueueContent() {
           <Button
             variant="outline"
             size="sm"
+            onClick={() => resetChatMutation.mutate()}
+            disabled={resetChatMutation.isPending || !worker?.configured}
+            title="Перестворити новий чат agy-runner"
+          >
+            {resetChatMutation.isPending ? (
+              <Spinner className="size-3.5" />
+            ) : (
+              <MessageSquarePlus className="size-3.5" />
+            )}
+            Новий чат agy
+          </Button>
+          {activeTotal > 0 && !worker?.running && worker?.configured && (
+            <Button
+              variant="default"
+              size="sm"
+              onClick={() => kickWorkerMutation.mutate()}
+              disabled={kickWorkerMutation.isPending}
+            >
+              {kickWorkerMutation.isPending ? (
+                <Spinner className="size-3.5" />
+              ) : (
+                <Play className="size-3.5" />
+              )}
+              Запустити
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
             onClick={handleRefresh}
             disabled={aiFetching || incomingFetching}
-            className="gap-1.5"
           >
             <RefreshCw
               className={cn(
-                "h-3.5 w-3.5",
+                "size-3.5",
                 (aiFetching || incomingFetching) && "animate-spin"
               )}
             />
@@ -764,6 +847,59 @@ function QueueContent() {
           </Button>
         </div>
       </div>
+
+      {/* Live Worker & agy-runner Status Strip (pure shadcn Card + Badge + Alert) */}
+      {worker && (
+        <div className="space-y-2.5">
+          <Card size="sm" className="py-2.5">
+            <CardContent className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={
+                    !worker.configured
+                      ? "destructive"
+                      : worker.running
+                        ? "default"
+                        : "secondary"
+                  }
+                  className="gap-1.5"
+                >
+                  {worker.running && <Spinner className="size-3" />}
+                  {!worker.configured
+                    ? "agy-runner не підключено"
+                    : worker.running
+                      ? "Обробляє чергу"
+                      : "Воркер готовий"}
+                </Badge>
+
+                <Badge variant="outline" className="font-mono text-[11px]">
+                  {worker.conversationId
+                    ? `agy chat: ${worker.conversationId.slice(0, 8)}`
+                    : "agy chat: очікує 1-го запиту"}
+                </Badge>
+
+                <span className="text-muted-foreground tabular-nums">
+                  Ліміт: {worker.rateRemaining}/{worker.rateLimit} за 10 хв
+                </span>
+              </div>
+
+              {worker.callsInChat > 0 && (
+                <span className="text-muted-foreground tabular-nums">
+                  Запитів у чаті: {worker.callsInChat}
+                </span>
+              )}
+            </CardContent>
+          </Card>
+
+          {worker.lastError && (
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertTitle>Остання помилка воркера AI</AlertTitle>
+              <AlertDescription>{worker.lastError}</AlertDescription>
+            </Alert>
+          )}
+        </div>
+      )}
 
       {/* Inline Feedback Banner */}
       {feedback && (
