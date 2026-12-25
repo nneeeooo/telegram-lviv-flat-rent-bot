@@ -20,6 +20,7 @@ import {
   Maximize2,
   Phone,
   Save,
+  Wallet,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -56,6 +57,7 @@ import {
   HEATING_LABELS,
   SELLER_LABELS,
   STATUS_LABELS,
+  estimateMoveInCost,
   formatFlatPrices,
   formatMoney,
   formatPublishedDate,
@@ -64,6 +66,7 @@ import {
   getScoreMeta,
   isGeminiChecked,
 } from "./flat-utils";
+import { shortStreetName } from "@/lib/streets";
 
 export interface FlatDetailSheetProps {
   flat: FlatListing | null;
@@ -85,6 +88,13 @@ export interface FlatDetailSheetProps {
 }
 
 const ALL_STATUSES: FlatStatus[] = ["new", "viewed", "saved", "contacted", "hidden"];
+
+const QUICK_NOTE_CHIPS = [
+  "Комунальні: ",
+  "Світло / опалення: ",
+  "Перегляд: ",
+  "Без тварин/дітей: ",
+];
 
 const SHEET_HALF_SCREEN_CLASS =
   "flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:md:w-[50vw] data-[side=right]:sm:max-w-none data-[side=right]:md:min-w-[560px]";
@@ -444,7 +454,18 @@ export function FlatDetailSheet({
           {/* Row 2: Address + clean metadata badges */}
           <div className="space-y-1.5">
             <SheetDescription className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
-              <span className="font-medium text-foreground">{addressLine}</span>
+              {flat.street ? (
+                <Link
+                  href={`/?streets=${encodeURIComponent(shortStreetName(flat.street))}`}
+                  onClick={() => onOpenChange(false)}
+                  title="Фільтрувати всі квартири на цій вулиці"
+                  className="font-medium text-foreground underline-offset-2 hover:underline"
+                >
+                  {addressLine}
+                </Link>
+              ) : (
+                <span className="font-medium text-foreground">{addressLine}</span>
+              )}
               <span>· {flat.district}</span>
               <span className="tabular-nums">· {formatPublishedDate(flat.publishedAt)}</span>
             </SheetDescription>
@@ -617,6 +638,25 @@ export function FlatDetailSheet({
             </div>
           </div>
 
+          {/* Move-in cost estimator */}
+          {flat.priceUah > 0 && (() => {
+            const est = estimateMoveInCost(flat);
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-2.5 text-xs">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Wallet className="h-3.5 w-3.5 shrink-0 text-foreground/70" />
+                  <span>{est.label}</span>
+                </div>
+                <span className="font-semibold tabular-nums text-foreground">
+                  Старт:{" "}
+                  {est.totalMinUah === est.totalMaxUah
+                    ? `~${formatMoney(est.totalMinUah, "UAH")}`
+                    : `${formatMoney(est.totalMinUah, "UAH")}–${formatMoney(est.totalMaxUah, "UAH")}`}
+                </span>
+              </div>
+            );
+          })()}
+
           {/* 2-column half-screen layout: AI + Description | Triage + Notes */}
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.15fr_0.85fr] xl:items-start">
             <div className="space-y-4">
@@ -694,6 +734,22 @@ export function FlatDetailSheet({
                       Збережено
                     </span>
                   )}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {QUICK_NOTE_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => {
+                        const prefix = note.trim() ? `${note.trimEnd()}\n` : "";
+                        setNoteDraft({ id: flat.id, text: `${prefix}${chip}` });
+                        if (savedNoteId === flat.id) setSavedNoteId(null);
+                      }}
+                      className="cursor-pointer rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      + {chip.replace(/:\s*$/, "")}
+                    </button>
+                  ))}
                 </div>
                 <Textarea
                   value={note}

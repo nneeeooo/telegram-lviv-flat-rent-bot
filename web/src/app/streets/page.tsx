@@ -419,6 +419,54 @@ export default function StreetsPage() {
     return map;
   }, [streets]);
 
+  const unlistedActiveStreets = useMemo(() => {
+    const knownKeys = new Set(
+      streets.map((s) => shortStreetName(s.shortName).toLowerCase())
+    );
+    const groups = new Map<
+      string,
+      { shortName: string; count: number; prices: number[] }
+    >();
+
+    for (const flat of listings) {
+      if (flat.status === "hidden" || !flat.street) continue;
+      const short = shortStreetName(flat.street).trim();
+      if (short.length < 3) continue;
+      const key = short.toLowerCase();
+      if (knownKeys.has(key)) continue;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (flat.priceUah > 0) existing.prices.push(flat.priceUah);
+      } else {
+        groups.set(key, {
+          shortName: short,
+          count: 1,
+          prices: flat.priceUah > 0 ? [flat.priceUah] : [],
+        });
+      }
+    }
+
+    return Array.from(groups.values())
+      .map((g) => {
+        const sorted = [...g.prices].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        const medianPrice =
+          sorted.length === 0
+            ? null
+            : sorted.length % 2 === 1
+              ? sorted[mid]
+              : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+        return { shortName: g.shortName, count: g.count, medianPrice };
+      })
+      .sort((a, b) =>
+        b.count !== a.count
+          ? b.count - a.count
+          : a.shortName.localeCompare(b.shortName, "uk")
+      )
+      .slice(0, 12);
+  }, [listings, streets]);
+
   const summary = useMemo(() => {
     let listed = 0;
     let adjacent = 0;
@@ -1034,6 +1082,50 @@ export default function StreetsPage() {
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
             )}
             <span>{addFeedback.message}</span>
+          </div>
+        )}
+
+        {unlistedActiveStreets.length > 0 && (
+          <div className="space-y-2 border-t border-border/60 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">
+                Активні вулиці з оголошень (поза списком)
+              </span>
+              <span>Клікніть +, щоб додати у «{TIER_LABELS[newStreetTier]}»</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {unlistedActiveStreets.map((item) => (
+                <div
+                  key={item.shortName}
+                  className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/35 py-0.5 pr-1 pl-2.5 text-xs"
+                >
+                  <Link
+                    href={`/?streets=${encodeURIComponent(item.shortName)}`}
+                    className="font-medium text-foreground hover:underline"
+                  >
+                    {item.shortName}
+                  </Link>
+                  <span className="text-[11px] tabular-nums text-muted-foreground">
+                    · {item.count} кв.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={addStreetMutation.isPending}
+                    onClick={() =>
+                      addStreetMutation.mutate({
+                        name: item.shortName,
+                        tier: newStreetTier,
+                      })
+                    }
+                    title={`Додати «${item.shortName}» у ${TIER_LABELS[newStreetTier]}`}
+                    aria-label={`Додати вулицю ${item.shortName}`}
+                    className="ml-0.5 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-background text-foreground transition-colors hover:bg-emerald-600 hover:text-white disabled:opacity-50"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>

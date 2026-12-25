@@ -21,6 +21,7 @@ import {
   Maximize2,
   Phone,
   Save,
+  Wallet,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -51,6 +52,7 @@ import {
   HEATING_LABELS,
   SELLER_LABELS,
   STATUS_LABELS,
+  estimateMoveInCost,
   formatFlatPrices,
   formatMoney,
   formatPublishedDate,
@@ -59,6 +61,7 @@ import {
   getScoreMeta,
   isGeminiChecked,
 } from "@/components/flats/flat-utils";
+import { useToast } from "@/components/toast-provider";
 
 const LvivMap = dynamic(() => import("@/components/map/lviv-map"), {
   ssr: false,
@@ -70,6 +73,13 @@ const LvivMap = dynamic(() => import("@/components/map/lviv-map"), {
 });
 
 const ALL_STATUSES: FlatStatus[] = ["new", "viewed", "saved", "contacted", "hidden"];
+
+const QUICK_NOTE_CHIPS = [
+  "Комунальні: ",
+  "Світло / опалення: ",
+  "Перегляд: ",
+  "Без тварин/дітей: ",
+];
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -190,6 +200,16 @@ export default function FlatDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["queue-count"] });
     },
   });
+
+  const { toast } = useToast();
+  const autoMarkedIdRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (!flat || flat.status !== "new") return;
+    if (autoMarkedIdRef.current === flat.id) return;
+    autoMarkedIdRef.current = flat.id;
+    updateMutation.mutate({ status: "viewed" });
+  }, [flat, updateMutation]);
 
   const recheckMutation = useMutation({
     mutationFn: async () => {
@@ -530,9 +550,37 @@ export default function FlatDetailPage() {
             </div>
           </div>
 
+          {/* Move-in cost estimator */}
+          {flat.priceUah > 0 && (() => {
+            const est = estimateMoveInCost(flat);
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-card px-4 py-3 text-xs">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Wallet className="h-4 w-4 shrink-0 text-foreground/70" />
+                  <span>{est.label}</span>
+                </div>
+                <span className="text-sm font-semibold tabular-nums text-foreground">
+                  Старт заселення:{" "}
+                  {est.totalMinUah === est.totalMaxUah
+                    ? `~${formatMoney(est.totalMinUah, "UAH")}`
+                    : `${formatMoney(est.totalMinUah, "UAH")}–${formatMoney(est.totalMaxUah, "UAH")}`}
+                </span>
+              </div>
+            );
+          })()}
+
           <AiOverview
             flat={flat}
-            onRecheck={() => recheckMutation.mutate()}
+            onRecheck={() => {
+              recheckMutation.mutate(undefined, {
+                onSuccess: () =>
+                  toast({
+                    tone: "success",
+                    title: "Додано в чергу Gemini AI",
+                    href: { label: "Черга AI", to: "/queue?tab=ai" },
+                  }),
+              });
+            }}
             onCancelRecheck={() => cancelRecheckMutation.mutate()}
             isRechecking={recheckMutation.isPending}
             isCancellingRecheck={cancelRecheckMutation.isPending}
@@ -652,6 +700,22 @@ export default function FlatDetailPage() {
                       Збережено
                     </span>
                   )}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {QUICK_NOTE_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => {
+                        const prefix = note.trim() ? `${note.trimEnd()}\n` : "";
+                        setNoteDraft({ id: flat.id, text: `${prefix}${chip}` });
+                        if (noteSaved) setNoteSaved(false);
+                      }}
+                      className="cursor-pointer rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      + {chip.replace(/:\s*$/, "")}
+                    </button>
+                  ))}
                 </div>
                 <Textarea
                   value={note}
