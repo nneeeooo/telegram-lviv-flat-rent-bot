@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
+  BarChart3Icon,
   ChevronDownIcon,
   MapPinIcon,
   RotateCcwIcon,
@@ -64,6 +66,8 @@ export interface FilterBarProps {
   resetFilters: () => void;
   activeFilterCount: number;
   totalCount?: number;
+  isLoading?: boolean;
+  analysisHref?: string;
   streets?: StreetStat[];
 }
 
@@ -133,7 +137,14 @@ function toggleInArray<T>(list: T[] | undefined, item: T): T[] {
 }
 
 const ACTIVE_PILL =
-  "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15";
+  "border-foreground/30 bg-foreground/8 text-foreground hover:bg-foreground/12";
+
+const QUICK_PILL_BASE =
+  "inline-flex h-7 cursor-pointer items-center rounded-full px-2.5 text-[11px] font-medium transition-colors";
+const QUICK_PILL_INACTIVE =
+  "bg-muted/75 text-muted-foreground hover:bg-muted hover:text-foreground";
+const QUICK_PILL_ACTIVE =
+  "bg-foreground text-background hover:bg-foreground/90";
 
 export function FilterBar({
   filters,
@@ -141,6 +152,8 @@ export function FilterBar({
   resetFilters,
   activeFilterCount,
   totalCount,
+  isLoading,
+  analysisHref,
   streets: liveStreets,
 }: FilterBarProps) {
   const [districtsOpen, setDistrictsOpen] = useState(false);
@@ -346,7 +359,7 @@ export function FilterBar({
               setSearchDraft({ synced: filters.q ?? "", value: e.target.value })
             }
             placeholder="Вулиця, ЖК, ключове слово..."
-            className="h-8 pr-7 pl-8 text-xs sm:text-sm"
+            className="h-8 rounded-lg border-border/70 bg-muted/45 pr-7 pl-8 text-xs focus-visible:bg-card sm:text-sm"
           />
           {searchValue && (
             <button
@@ -689,7 +702,7 @@ export function FilterBar({
         </Popover>
 
         {/* 4. Rooms Segmented Control */}
-        <div className="inline-flex items-center rounded-md border bg-background p-0.5">
+        <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/45 p-0.5">
           {ROOM_OPTIONS.map((opt) => {
             const active = selectedRooms.includes(opt.value);
             return (
@@ -701,7 +714,10 @@ export function FilterBar({
                 onClick={() =>
                   setFilters({ rooms: toggleInArray(selectedRooms, opt.value) })
                 }
-                className="h-7 px-2.5 text-xs"
+                className={cn(
+                  "h-7 rounded-md px-2.5 text-xs",
+                  !active && "text-muted-foreground hover:text-foreground"
+                )}
               >
                 {opt.label}
               </Button>
@@ -976,110 +992,127 @@ export function FilterBar({
         </div>
       </div>
 
-      {/* Secondary Strip: 1-Click Quick Pills + Active Removable Chips */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          onClick={() => setFilters({ onlyInZone: !filters.onlyInZone })}
-          className={cn("h-6 rounded-full px-2.5 text-[11px]", filters.onlyInZone && ACTIVE_PILL)}
-        >
-          У зоні
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          onClick={() =>
-            setFilters({
-              seller: filters.seller === "owner" ? "any" : "owner",
-            })
-          }
-          className={cn(
-            "h-6 rounded-full px-2.5 text-[11px]",
-            filters.seller === "owner" && ACTIVE_PILL
-          )}
-        >
-          Власник
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          onClick={() =>
-            setFilters({
-              minScore: filters.minScore === 4 ? undefined : 4,
-            })
-          }
-          className={cn(
-            "h-6 rounded-full px-2.5 text-[11px]",
-            filters.minScore === 4 && ACTIVE_PILL
-          )}
-        >
-          AI 4+
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          onClick={() => setFilters({ hideScam: !filters.hideScam })}
-          className={cn("h-6 rounded-full px-2.5 text-[11px]", filters.hideScam && ACTIVE_PILL)}
-        >
-          Без шахраїв
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          onClick={() => setFilters({ onlyBathtub: !filters.onlyBathtub })}
-          className={cn("h-6 rounded-full px-2.5 text-[11px]", filters.onlyBathtub && ACTIVE_PILL)}
-        >
-          Ванна
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          onClick={() => setFilters({ onlyDoubleBed: !filters.onlyDoubleBed })}
-          className={cn("h-6 rounded-full px-2.5 text-[11px]", filters.onlyDoubleBed && ACTIVE_PILL)}
-        >
-          2-сп. ліжко
-        </Button>
-
-        {extraChips.length > 0 && (
-          <Separator orientation="vertical" className="mx-1 h-4" />
-        )}
-
-        {extraChips.map((chip) => (
-          <Badge
-            key={chip.key}
-            variant="secondary"
-            className="h-6 gap-1 rounded-full pr-1 text-[11px] font-normal"
+      {/* Secondary Strip: Soft Quick Pills + Active Chips + Count */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setFilters({ onlyInZone: !filters.onlyInZone })}
+            className={cn(
+              QUICK_PILL_BASE,
+              filters.onlyInZone ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
+            )}
           >
-            <span>{chip.label}</span>
+            У зоні
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setFilters({
+                seller: filters.seller === "owner" ? "any" : "owner",
+              })
+            }
+            className={cn(
+              QUICK_PILL_BASE,
+              filters.seller === "owner" ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
+            )}
+          >
+            Власник
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setFilters({
+                minScore: filters.minScore === 4 ? undefined : 4,
+              })
+            }
+            className={cn(
+              QUICK_PILL_BASE,
+              filters.minScore === 4 ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
+            )}
+          >
+            AI 4+
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilters({ hideScam: !filters.hideScam })}
+            className={cn(
+              QUICK_PILL_BASE,
+              filters.hideScam ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
+            )}
+          >
+            Без шахраїв
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilters({ onlyBathtub: !filters.onlyBathtub })}
+            className={cn(
+              QUICK_PILL_BASE,
+              filters.onlyBathtub ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
+            )}
+          >
+            Ванна
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilters({ onlyDoubleBed: !filters.onlyDoubleBed })}
+            className={cn(
+              QUICK_PILL_BASE,
+              filters.onlyDoubleBed ? QUICK_PILL_ACTIVE : QUICK_PILL_INACTIVE
+            )}
+          >
+            2-сп. ліжко
+          </button>
+
+          {extraChips.length > 0 && (
+            <Separator orientation="vertical" className="mx-0.5 h-4" />
+          )}
+
+          {extraChips.map((chip) => (
+            <Badge
+              key={chip.key}
+              variant="secondary"
+              className="h-7 gap-1 rounded-full pr-1.5 text-[11px] font-normal"
+            >
+              <span>{chip.label}</span>
+              <button
+                type="button"
+                onClick={chip.onRemove}
+                className="rounded-full p-0.5 hover:bg-muted-foreground/20"
+                aria-label={`Видалити фільтр ${chip.label}`}
+              >
+                <XIcon className="size-3" />
+              </button>
+            </Badge>
+          ))}
+
+          {activeFilterCount > 0 && (
             <button
               type="button"
-              onClick={chip.onRemove}
-              className="rounded-full p-0.5 hover:bg-muted-foreground/20"
-              aria-label={`Видалити фільтр ${chip.label}`}
+              onClick={resetFilters}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              <XIcon className="size-3" />
+              <RotateCcwIcon className="size-3" />
+              Скинути ({activeFilterCount})
             </button>
-          </Badge>
-        ))}
+          )}
+        </div>
 
-        {activeFilterCount > 0 && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={resetFilters}
-            className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-          >
-            <RotateCcwIcon className="size-3" />
-            Скинути ({activeFilterCount})
-          </Button>
+        {(typeof totalCount === "number" || analysisHref) && (
+          <div className="flex shrink-0 items-center gap-2.5 text-xs text-muted-foreground">
+            <span className="tabular-nums">
+              {isLoading ? "Оновлення..." : `Знайдено: ${totalCount ?? 0}`}
+            </span>
+            {analysisHref && (
+              <Link
+                href={analysisHref}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <BarChart3Icon className="size-3.5" />
+                <span>Аналіз</span>
+              </Link>
+            )}
+          </div>
         )}
       </div>
     </div>

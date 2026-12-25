@@ -83,22 +83,24 @@ export function getScoreMeta(score: number): {
 } {
   if (score >= 4) {
     return {
-      emoji: "🟢",
-      label: `🟢 ${score}/5`,
-      badgeClass: "bg-emerald-600 text-white hover:bg-emerald-600 border-transparent",
+      emoji: "",
+      label: `${score}/5`,
+      badgeClass:
+        "bg-emerald-600/95 text-white hover:bg-emerald-600 border-transparent",
     };
   }
   if (score === 3) {
     return {
-      emoji: "🟡",
-      label: `🟡 ${score}/5`,
-      badgeClass: "bg-amber-500 text-white hover:bg-amber-500 border-transparent",
+      emoji: "",
+      label: `${score}/5`,
+      badgeClass:
+        "bg-amber-500/95 text-white hover:bg-amber-500 border-transparent",
     };
   }
   return {
-    emoji: "🔴",
-    label: `🔴 ${score}/5`,
-    badgeClass: "bg-rose-600 text-white hover:bg-rose-600 border-transparent",
+    emoji: "",
+    label: `${score}/5`,
+    badgeClass: "bg-rose-600/95 text-white hover:bg-rose-600 border-transparent",
   };
 }
 
@@ -131,11 +133,11 @@ export function formatBedStatus(status: BedStatus): {
 } {
   switch (status) {
     case "yes":
-      return { label: "✅ Двоспальне ліжко", tone: "positive" };
+      return { label: "Двоспальне ліжко", tone: "positive" };
     case "no":
-      return { label: "🚩 Немає двоспального", tone: "negative" };
+      return { label: "Немає двоспального", tone: "negative" };
     default:
-      return { label: "❔ Ліжко не вказано", tone: "neutral" };
+      return { label: "Ліжко не вказано", tone: "neutral" };
   }
 }
 
@@ -145,11 +147,11 @@ export function formatBathtubStatus(status: BathtubStatus): {
 } {
   switch (status) {
     case "bathtub":
-      return { label: "✅ Ванна", tone: "positive" };
+      return { label: "Ванна", tone: "positive" };
     case "shower":
-      return { label: "🚩 Душ", tone: "negative" };
+      return { label: "Душ", tone: "negative" };
     default:
-      return { label: "❔ Санвузол не вказано", tone: "neutral" };
+      return { label: "Санвузол не вказано", tone: "neutral" };
   }
 }
 
@@ -159,13 +161,13 @@ export function formatWashingMachineStatus(status: WashingMachineStatus): {
 } {
   switch (status) {
     case "front_load":
-      return { label: "✅ Пральна (фронтальна)", tone: "positive" };
+      return { label: "Пральна (фронтальна)", tone: "positive" };
     case "top_load":
-      return { label: "✅ Пральна (вертикальна)", tone: "positive" };
+      return { label: "Пральна (вертикальна)", tone: "positive" };
     case "none":
-      return { label: "🚩 Без пральної", tone: "negative" };
+      return { label: "Без пральної", tone: "negative" };
     default:
-      return { label: "❔ Пральна не вказано", tone: "neutral" };
+      return { label: "Пральна не вказано", tone: "neutral" };
   }
 }
 

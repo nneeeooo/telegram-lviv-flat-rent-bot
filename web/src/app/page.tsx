@@ -9,14 +9,13 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { BarChart3, List, Map as MapIcon } from "lucide-react";
-import Link from "next/link";
+import { List, Map as MapIcon } from "lucide-react";
 import type { FlatListing, FlatStatus, StreetStat, StreetTier } from "@/types/flat";
 import { useFlatFilters } from "@/hooks/use-flat-filters";
 import { FilterBar } from "@/components/filters/filter-bar";
 import { FlatCard } from "@/components/flats/flat-card";
 import { FlatDetailSheet } from "@/components/flats/flat-detail-sheet";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const LvivMap = dynamic(() => import("@/components/map/lviv-map"), {
@@ -106,6 +105,8 @@ function ExploreContent() {
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ["flats"] });
       queryClient.invalidateQueries({ queryKey: ["flat", id] });
+      queryClient.invalidateQueries({ queryKey: ["ai-queue"] });
+      queryClient.invalidateQueries({ queryKey: ["queue-count"] });
     },
   });
 
@@ -139,26 +140,6 @@ function ExploreContent() {
 
   const listPanel = (
     <div className="space-y-4">
-      <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <span>
-          {isLoading ? "Завантаження..." : `Знайдено: ${totalCount}`}
-        </span>
-        <div className="flex items-center gap-2">
-          <Link
-            href={queryString ? `/analysis?${queryString}` : "/analysis"}
-            className={buttonVariants({ variant: "outline", size: "xs" })}
-          >
-            <BarChart3 className="h-3.5 w-3.5" />
-            Аналіз вибірки
-          </Link>
-          {activeFilterCount > 0 && (
-            <Button type="button" variant="ghost" size="xs" onClick={resetFilters}>
-              Скинути фільтри ({activeFilterCount})
-            </Button>
-          )}
-        </div>
-      </div>
-
       {isError && (
         <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
           {error instanceof Error ? error.message : "Не вдалося завантажити оголошення."}
@@ -170,12 +151,12 @@ function ExploreContent() {
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="h-80 animate-pulse rounded-xl border bg-muted/50"
+              className="h-72 animate-pulse rounded-2xl border border-border/60 bg-card"
             />
           ))}
         </div>
       ) : listings.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed py-16 text-center">
+        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border/80 bg-card/50 py-16 text-center">
           <p className="text-sm font-medium">За цими фільтрами квартир не знайдено</p>
           {activeFilterCount > 0 && (
             <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
@@ -254,14 +235,16 @@ function ExploreContent() {
   );
 
   return (
-    <div className="mx-auto flex max-w-[1600px] flex-col bg-muted/25">
-      <div className="sticky top-12 z-30 border-b bg-background/95 px-4 py-2.5 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+    <div className="mx-auto flex max-w-[1600px] flex-col">
+      <div className="sticky top-13 z-30 border-b border-border/70 bg-background/90 px-4 py-2.5 backdrop-blur-md">
         <FilterBar
           filters={filters}
           setFilters={setFilters}
           resetFilters={resetFilters}
           activeFilterCount={activeFilterCount}
           totalCount={totalCount}
+          isLoading={isLoading}
+          analysisHref={queryString ? `/analysis?${queryString}` : "/analysis"}
           streets={streetsData?.streets}
         />
       </div>
@@ -269,7 +252,7 @@ function ExploreContent() {
       {/* Desktop split layout */}
       <div className="hidden gap-4 p-4 lg:grid lg:grid-cols-[1fr_46%]">
         <div>{listPanel}</div>
-        <div className="sticky top-[6.75rem] h-[calc(100vh-7.75rem)] overflow-hidden rounded-xl border">
+        <div className="sticky top-[7.5rem] h-[calc(100vh-8.5rem)] overflow-hidden rounded-2xl border border-border/70 shadow-xs">
           {mapNode("h-full w-full")}
         </div>
       </div>

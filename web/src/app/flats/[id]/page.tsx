@@ -135,6 +135,8 @@ export default function FlatDetailPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["flat", id] });
       queryClient.invalidateQueries({ queryKey: ["flats"] });
+      queryClient.invalidateQueries({ queryKey: ["ai-queue"] });
+      queryClient.invalidateQueries({ queryKey: ["queue-count"] });
     },
   });
 
@@ -205,7 +207,7 @@ export default function FlatDetailPage() {
           {flat.internetPhoto && (
             <Alert variant="destructive">
               <AlertTriangle />
-              <AlertTitle>🚨 КАРТИНКА З ІНТЕРНЕТУ</AlertTitle>
+              <AlertTitle>Фото з інтернету</AlertTitle>
               <AlertDescription>
                 Фото можуть бути взяті з інтернету або іншого оголошення.
               </AlertDescription>
@@ -214,7 +216,7 @@ export default function FlatDetailPage() {
           {flat.newAccount && (
             <Alert variant="destructive">
               <AlertTriangle />
-              <AlertTitle>⚠️ 1-day account</AlertTitle>
+              <AlertTitle>Новий акаунт (1 день)</AlertTitle>
               <AlertDescription>
                 Новий акаунт продавця — перевірте документи перед завдатком.
               </AlertDescription>

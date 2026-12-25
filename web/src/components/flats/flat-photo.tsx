@@ -28,21 +28,24 @@ export function FlatPhoto({
     <div
       onClick={onClick}
       className={cn(
-        "relative h-full w-full overflow-hidden bg-zinc-900/10 dark:bg-zinc-950/60",
+        "relative h-full w-full overflow-hidden bg-zinc-900/15 dark:bg-zinc-950/75",
         onClick && "cursor-zoom-in",
         className
       )}
     >
       {useContain && (
-        /* eslint-disable-next-line @next/next/no-img-element */
-        <img
-          src={src}
-          alt=""
-          aria-hidden="true"
-          loading={loading}
-          decoding="async"
-          className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-xl"
-        />
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={src}
+            alt=""
+            aria-hidden="true"
+            loading={loading}
+            decoding="async"
+            className="pointer-events-none absolute inset-0 h-full w-full scale-115 object-cover opacity-50 blur-2xl"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-black/15" />
+        </>
       )}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
