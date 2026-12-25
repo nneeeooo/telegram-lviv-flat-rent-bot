@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ChevronDownIcon,
   MapPinIcon,
@@ -43,6 +43,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { ALL_STREETS, shortStreetName } from "@/lib/streets";
 import { cn } from "@/lib/utils";
@@ -112,9 +113,9 @@ const SORT_OPTIONS: {
 ];
 
 const UAH_PRESETS = [
-  { label: "до 15 000 ₴", max: 15000 },
-  { label: "до 20 000 ₴", max: 20000 },
-  { label: "до 25 000 ₴", max: 25000 },
+  { label: "до 15к", max: 15000 },
+  { label: "до 20к", max: 20000 },
+  { label: "до 25к", max: 25000 },
 ];
 
 const USD_PRESETS = [
@@ -144,6 +145,25 @@ export function FilterBar({
   const [streetsOpen, setStreetsOpen] = useState(false);
   const [priceOpen, setPriceOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [searchDraft, setSearchDraft] = useState<{
+    synced: string;
+    value: string;
+  }>({ synced: filters.q ?? "", value: filters.q ?? "" });
+
+  const searchValue =
+    searchDraft.synced === (filters.q ?? "")
+      ? searchDraft.value
+      : (filters.q ?? "");
+
+  useEffect(() => {
+    const trimmed = searchValue.trim();
+    const current = (filters.q ?? "").trim();
+    if (trimmed === current) return;
+    const t = setTimeout(() => {
+      setFilters({ q: trimmed || undefined });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchValue, filters.q, setFilters]);
 
   const sourceStreets = useMemo(
     () =>
@@ -153,6 +173,7 @@ export function FilterBar({
             name: s.name,
             shortName: s.shortName,
             tier: s.tier,
+            count: 0,
           })),
     [liveStreets]
   );
@@ -172,6 +193,8 @@ export function FilterBar({
   );
   const selectedRooms = useMemo(() => filters.rooms ?? [], [filters.rooms]);
   const currency = filters.currency ?? "UAH";
+  const sliderMax = currency === "USD" ? 1000 : 40000;
+  const sliderStep = currency === "USD" ? 25 : 500;
 
   const priceLabel = useMemo(() => {
     const { minPrice, maxPrice } = filters;
@@ -190,7 +213,7 @@ export function FilterBar({
 
   const hasPriceFilter = filters.minPrice != null || filters.maxPrice != null;
 
-  const activeChips = useMemo(() => {
+  const extraChips = useMemo(() => {
     const chips: { key: string; label: string; onRemove: () => void }[] = [];
 
     for (const st of selectedStreets) {
@@ -222,27 +245,11 @@ export function FilterBar({
       });
     }
 
-    if (filters.minScore != null) {
+    if (filters.minScore != null && filters.minScore !== 4) {
       chips.push({
         key: "minScore",
-        label: `Рейтинг ${filters.minScore}+`,
+        label: `AI ${filters.minScore}+`,
         onRemove: () => setFilters({ minScore: undefined }),
-      });
-    }
-
-    if (filters.seller === "owner") {
-      chips.push({
-        key: "owner",
-        label: "Лише власник",
-        onRemove: () => setFilters({ seller: "any" }),
-      });
-    }
-
-    if (filters.hideScam) {
-      chips.push({
-        key: "noScam",
-        label: "Без шахраїв",
-        onRemove: () => setFilters({ hideScam: false }),
       });
     }
 
@@ -279,30 +286,6 @@ export function FilterBar({
       });
     }
 
-    if (filters.onlyDoubleBed) {
-      chips.push({
-        key: "bed",
-        label: "Двоспальне ліжко",
-        onRemove: () => setFilters({ onlyDoubleBed: false }),
-      });
-    }
-
-    if (filters.onlyBathtub) {
-      chips.push({
-        key: "bath",
-        label: "Лише ванна",
-        onRemove: () => setFilters({ onlyBathtub: false }),
-      });
-    }
-
-    if (filters.onlyInZone) {
-      chips.push({
-        key: "inZone",
-        label: "Лише у зоні",
-        onRemove: () => setFilters({ onlyInZone: false }),
-      });
-    }
-
     if (filters.status && filters.status !== "all") {
       const opt = STATUS_OPTIONS.find((o) => o.value === filters.status);
       chips.push({
@@ -315,7 +298,7 @@ export function FilterBar({
     if (filters.bounds) {
       chips.push({
         key: "bounds",
-        label: "Обрана область карти",
+        label: "Область карти",
         onRemove: () => setFilters({ bounds: null }),
       });
     }
@@ -334,20 +317,26 @@ export function FilterBar({
 
   return (
     <div className="space-y-2">
+      {/* Primary Bar: 5 core controls + Sort & All Filters */}
       <div className="flex flex-wrap items-center gap-2">
-        {/* Search */}
-        <div className="relative min-w-[170px] flex-1 sm:max-w-[230px]">
+        {/* 1. Debounced Search */}
+        <div className="relative min-w-[180px] flex-1 sm:max-w-[240px]">
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
-            value={filters.q ?? ""}
-            onChange={(e) => setFilters({ q: e.target.value })}
-            placeholder="Пошук вулиці, ЖК, опису..."
+            value={searchValue}
+            onChange={(e) =>
+              setSearchDraft({ synced: filters.q ?? "", value: e.target.value })
+            }
+            placeholder="Вулиця, ЖК, ключове слово..."
             className="h-8 pr-7 pl-8 text-xs sm:text-sm"
           />
-          {filters.q && (
+          {searchValue && (
             <button
               type="button"
-              onClick={() => setFilters({ q: "" })}
+              onClick={() => {
+                setSearchDraft({ synced: "", value: "" });
+                setFilters({ q: undefined });
+              }}
               className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
               aria-label="Очистити пошук"
             >
@@ -356,7 +345,7 @@ export function FilterBar({
           )}
         </div>
 
-        {/* Streets Combobox (stores shortName so it syncs with map clicks) */}
+        {/* 2. Streets Combobox */}
         <Popover open={streetsOpen} onOpenChange={setStreetsOpen}>
           <PopoverTrigger
             render={
@@ -383,7 +372,31 @@ export function FilterBar({
             )}
             <ChevronDownIcon className="size-3.5 opacity-60" />
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-72 p-0">
+          <PopoverContent align="start" className="w-80 p-0">
+            {selectedStreets.length > 0 && (
+              <div className="flex flex-wrap gap-1 border-b bg-muted/30 p-2">
+                {selectedStreets.map((st) => (
+                  <Badge
+                    key={st}
+                    variant="secondary"
+                    className="gap-1 pr-1 text-[11px]"
+                  >
+                    <span>{st}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFilters({
+                          streets: selectedStreets.filter((s) => s !== st),
+                        })
+                      }
+                      className="rounded-full p-0.5 hover:bg-muted-foreground/20"
+                    >
+                      <XIcon className="size-2.5" />
+                    </button>
+                  </Badge>
+                ))}
+              </div>
+            )}
             <Command>
               <CommandInput placeholder="Пошук вулиці..." />
               <CommandList>
@@ -404,8 +417,14 @@ export function FilterBar({
                             ),
                           })
                         }
+                        className="flex items-center justify-between"
                       >
                         <span className="truncate">{street.shortName}</span>
+                        {street.count > 0 && (
+                          <span className="ml-2 text-[11px] text-muted-foreground">
+                            {street.count}
+                          </span>
+                        )}
                       </CommandItem>
                     );
                   })}
@@ -426,8 +445,14 @@ export function FilterBar({
                             ),
                           })
                         }
+                        className="flex items-center justify-between"
                       >
                         <span className="truncate">{street.shortName}</span>
+                        {street.count > 0 && (
+                          <span className="ml-2 text-[11px] text-muted-foreground">
+                            {street.count}
+                          </span>
+                        )}
                       </CommandItem>
                     );
                   })}
@@ -449,7 +474,7 @@ export function FilterBar({
           </PopoverContent>
         </Popover>
 
-        {/* Price Popover */}
+        {/* 3. Price Popover with Dual-Thumb Slider */}
         <Popover open={priceOpen} onOpenChange={setPriceOpen}>
           <PopoverTrigger
             render={
@@ -463,10 +488,10 @@ export function FilterBar({
             <span>{priceLabel}</span>
             <ChevronDownIcon className="size-3.5 opacity-60" />
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-72 space-y-3 p-3">
+          <PopoverContent align="start" className="w-80 space-y-3 p-3.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-muted-foreground">
-                Валюта
+                Діапазон ціни
               </span>
               <div className="inline-flex rounded-md border p-0.5">
                 {(["UAH", "USD"] as const).map((curr) => (
@@ -489,6 +514,25 @@ export function FilterBar({
                 ))}
               </div>
             </div>
+
+            <Slider
+              min={0}
+              max={sliderMax}
+              step={sliderStep}
+              value={[
+                filters.minPrice ?? 0,
+                Math.min(filters.maxPrice ?? sliderMax, sliderMax),
+              ]}
+              onValueChange={(val) => {
+                const arr = Array.isArray(val) ? val : [val];
+                const min = arr[0] ?? 0;
+                const max = arr[1] ?? sliderMax;
+                setFilters({
+                  minPrice: min > 0 ? min : undefined,
+                  maxPrice: max < sliderMax ? max : undefined,
+                });
+              }}
+            />
 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
@@ -513,7 +557,7 @@ export function FilterBar({
                 <Input
                   type="number"
                   min={0}
-                  placeholder={currency === "USD" ? "650" : "25000"}
+                  placeholder={String(sliderMax)}
                   value={filters.maxPrice ?? ""}
                   onChange={(e) =>
                     setFilters({
@@ -565,7 +609,7 @@ export function FilterBar({
           </PopoverContent>
         </Popover>
 
-        {/* Rooms Quick Toggle */}
+        {/* 4. Rooms Segmented Control */}
         <div className="inline-flex items-center rounded-md border bg-background p-0.5">
           {ROOM_OPTIONS.map((opt) => {
             const active = selectedRooms.includes(opt.value);
@@ -586,329 +630,379 @@ export function FilterBar({
           })}
         </div>
 
-        {/* Min Score */}
-        <Select
-          value={filters.minScore != null ? String(filters.minScore) : "any"}
-          onValueChange={(val) =>
-            setFilters({
-              minScore: !val || val === "any" ? undefined : Number(val),
-            })
-          }
-        >
-          <SelectTrigger
-            size="sm"
-            className={cn("h-8 w-[122px] text-xs", filters.minScore != null && ACTIVE_PILL)}
+        {/* 5. Right-aligned Sort + All Filters Drawer */}
+        <div className="ml-auto flex items-center gap-2">
+          <Select
+            value={filters.sort ?? "newest"}
+            onValueChange={(val) =>
+              setFilters({
+                sort: (val as FlatFilters["sort"]) ?? "newest",
+              })
+            }
           >
-            <SelectValue placeholder="Рейтинг AI" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="any">Будь-який AI</SelectItem>
-            <SelectItem value="3">Рейтинг 3+</SelectItem>
-            <SelectItem value="4">Рейтинг 4+</SelectItem>
-            <SelectItem value="5">Рейтинг 5</SelectItem>
-          </SelectContent>
-        </Select>
+            <SelectTrigger size="sm" className="h-8 w-[150px] text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SORT_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-        {/* Quick Toggles */}
+          <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+            <SheetTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={cn("h-8 gap-1.5", activeFilterCount > 0 && ACTIVE_PILL)}
+                />
+              }
+            >
+              <SlidersHorizontalIcon className="size-3.5" />
+              <span>Усі фільтри</span>
+              {activeFilterCount > 0 && (
+                <Badge variant="default" className="h-4 px-1.5 text-[10px]">
+                  {activeFilterCount}
+                </Badge>
+              )}
+            </SheetTrigger>
+
+            <SheetContent className="flex flex-col gap-0 overflow-y-auto p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
+              <SheetHeader className="border-b px-5 py-3.5">
+                <SheetTitle>Усі фільтри</SheetTitle>
+                <SheetDescription>
+                  {typeof totalCount === "number"
+                    ? `Знайдено: ${totalCount}`
+                    : "Налаштуйте параметри пошуку"}
+                </SheetDescription>
+              </SheetHeader>
+
+              <div className="flex-1 space-y-5 overflow-y-auto p-5">
+                {/* Sources */}
+                <div className="space-y-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Джерело
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {SOURCE_OPTIONS.map((src) => {
+                      const checked = (filters.sources ?? []).includes(src.value);
+                      return (
+                        <label
+                          key={src.value}
+                          className="flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm hover:bg-muted/50"
+                        >
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={() =>
+                              setFilters({
+                                sources: toggleInArray(filters.sources, src.value),
+                              })
+                            }
+                          />
+                          <SourceLogo source={src.value} className="h-4 w-4" />
+                          <span className="font-medium">{src.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <Separator />
+
+                {/* Min AI Score */}
+                <div className="space-y-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Мінімальний AI рейтинг
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: "Будь-який", val: undefined },
+                      { label: "3+", val: 3 },
+                      { label: "4+", val: 4 },
+                      { label: "5", val: 5 },
+                    ].map((opt) => (
+                      <Button
+                        key={opt.label}
+                        type="button"
+                        size="sm"
+                        variant={filters.minScore === opt.val ? "default" : "outline"}
+                        onClick={() => setFilters({ minScore: opt.val })}
+                      >
+                        {opt.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                <Separator />
+
+                {/* Remont */}
+                <div className="space-y-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Стан / Ремонт
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {REMONT_OPTIONS.map((rem) => {
+                      const checked = (filters.remonts ?? []).includes(rem.value);
+                      return (
+                        <label
+                          key={rem.value}
+                          className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm hover:bg-muted/50"
+                        >
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={() =>
+                              setFilters({
+                                remonts: toggleInArray(filters.remonts, rem.value),
+                              })
+                            }
+                          />
+                          <span>{rem.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <Separator />
+
+                {/* Heating */}
+                <div className="space-y-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Опалення
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {HEATING_OPTIONS.map((opt) => (
+                      <Button
+                        key={opt.value}
+                        type="button"
+                        size="sm"
+                        variant={
+                          (filters.heating ?? "any") === opt.value
+                            ? "default"
+                            : "outline"
+                        }
+                        onClick={() => setFilters({ heating: opt.value })}
+                      >
+                        {opt.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                <Separator />
+
+                {/* Amenities & Visibility */}
+                <div className="space-y-3">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Зручності та показ
+                  </span>
+
+                  <label className="flex items-center justify-between gap-3 text-sm">
+                    <span>Двоспальне ліжко</span>
+                    <Switch
+                      checked={Boolean(filters.onlyDoubleBed)}
+                      onCheckedChange={(checked) =>
+                        setFilters({ onlyDoubleBed: checked })
+                      }
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 text-sm">
+                    <span>Лише з ванною (без душу)</span>
+                    <Switch
+                      checked={Boolean(filters.onlyBathtub)}
+                      onCheckedChange={(checked) =>
+                        setFilters({ onlyBathtub: checked })
+                      }
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 text-sm">
+                    <span>Лише в межах зони пошуку</span>
+                    <Switch
+                      checked={Boolean(filters.onlyInZone)}
+                      onCheckedChange={(checked) =>
+                        setFilters({ onlyInZone: checked })
+                      }
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 text-sm">
+                    <span>Приховувати приховані</span>
+                    <Switch
+                      checked={filters.hideHidden ?? true}
+                      onCheckedChange={(checked) =>
+                        setFilters({ hideHidden: checked })
+                      }
+                    />
+                  </label>
+                </div>
+
+                <Separator />
+
+                {/* Status */}
+                <div className="space-y-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Статус
+                  </span>
+                  <Select
+                    value={filters.status ?? "all"}
+                    onValueChange={(val) =>
+                      setFilters({
+                        status: (val as FlatStatus | "all") ?? "all",
+                      })
+                    }
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {STATUS_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <SheetFooter className="border-t p-4">
+                <div className="flex w-full items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="flex-1 gap-1.5"
+                    onClick={resetFilters}
+                  >
+                    <RotateCcwIcon className="size-3.5" />
+                    <span>Скинути</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    className="flex-1"
+                    onClick={() => setSheetOpen(false)}
+                  >
+                    Показати {typeof totalCount === "number" ? `(${totalCount})` : ""}
+                  </Button>
+                </div>
+              </SheetFooter>
+            </SheetContent>
+          </Sheet>
+        </div>
+      </div>
+
+      {/* Secondary Strip: 1-Click Quick Pills + Active Removable Chips */}
+      <div className="flex flex-wrap items-center gap-1.5">
         <Button
           type="button"
-          size="sm"
+          size="xs"
+          variant="outline"
+          onClick={() => setFilters({ onlyInZone: !filters.onlyInZone })}
+          className={cn("h-6 rounded-full px-2.5 text-[11px]", filters.onlyInZone && ACTIVE_PILL)}
+        >
+          У зоні
+        </Button>
+        <Button
+          type="button"
+          size="xs"
           variant="outline"
           onClick={() =>
             setFilters({
               seller: filters.seller === "owner" ? "any" : "owner",
             })
           }
-          className={cn("h-8 text-xs", filters.seller === "owner" && ACTIVE_PILL)}
+          className={cn(
+            "h-6 rounded-full px-2.5 text-[11px]",
+            filters.seller === "owner" && ACTIVE_PILL
+          )}
         >
           Власник
         </Button>
-
         <Button
           type="button"
-          size="sm"
+          size="xs"
+          variant="outline"
+          onClick={() =>
+            setFilters({
+              minScore: filters.minScore === 4 ? undefined : 4,
+            })
+          }
+          className={cn(
+            "h-6 rounded-full px-2.5 text-[11px]",
+            filters.minScore === 4 && ACTIVE_PILL
+          )}
+        >
+          AI 4+
+        </Button>
+        <Button
+          type="button"
+          size="xs"
           variant="outline"
           onClick={() => setFilters({ hideScam: !filters.hideScam })}
-          className={cn("h-8 text-xs", filters.hideScam && ACTIVE_PILL)}
+          className={cn("h-6 rounded-full px-2.5 text-[11px]", filters.hideScam && ACTIVE_PILL)}
         >
           Без шахраїв
         </Button>
-
         <Button
           type="button"
-          size="sm"
+          size="xs"
           variant="outline"
-          onClick={() => setFilters({ onlyInZone: !filters.onlyInZone })}
-          className={cn("h-8 text-xs", filters.onlyInZone && ACTIVE_PILL)}
+          onClick={() => setFilters({ onlyBathtub: !filters.onlyBathtub })}
+          className={cn("h-6 rounded-full px-2.5 text-[11px]", filters.onlyBathtub && ACTIVE_PILL)}
         >
-          У зоні
+          Ванна
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          onClick={() => setFilters({ onlyDoubleBed: !filters.onlyDoubleBed })}
+          className={cn("h-6 rounded-full px-2.5 text-[11px]", filters.onlyDoubleBed && ACTIVE_PILL)}
+        >
+          2-сп. ліжко
         </Button>
 
-        {/* Top-level Sort */}
-        <Select
-          value={filters.sort ?? "newest"}
-          onValueChange={(val) =>
-            setFilters({
-              sort: (val as FlatFilters["sort"]) ?? "newest",
-            })
-          }
-        >
-          <SelectTrigger size="sm" className="h-8 w-[155px] text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {SORT_OPTIONS.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {extraChips.length > 0 && (
+          <Separator orientation="vertical" className="mx-1 h-4" />
+        )}
 
-        {/* All Filters Sheet */}
-        <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-          <SheetTrigger
-            render={
-              <Button
-                variant="outline"
-                size="sm"
-                className={cn("h-8 gap-1.5", activeFilterCount > 0 && ACTIVE_PILL)}
-              />
-            }
+        {extraChips.map((chip) => (
+          <Badge
+            key={chip.key}
+            variant="secondary"
+            className="h-6 gap-1 rounded-full pr-1 text-[11px] font-normal"
           >
-            <SlidersHorizontalIcon className="size-3.5" />
-            <span>Ще фільтри</span>
-            {activeFilterCount > 0 && (
-              <Badge variant="default" className="h-4 px-1.5 text-[10px]">
-                {activeFilterCount}
-              </Badge>
-            )}
-          </SheetTrigger>
+            <span>{chip.label}</span>
+            <button
+              type="button"
+              onClick={chip.onRemove}
+              className="rounded-full p-0.5 hover:bg-muted-foreground/20"
+              aria-label={`Видалити фільтр ${chip.label}`}
+            >
+              <XIcon className="size-3" />
+            </button>
+          </Badge>
+        ))}
 
-          <SheetContent className="flex flex-col gap-0 overflow-y-auto p-0 sm:max-w-md">
-            <SheetHeader className="border-b px-4 py-3">
-              <SheetTitle>Усі фільтри</SheetTitle>
-              <SheetDescription>
-                {typeof totalCount === "number"
-                  ? `Знайдено: ${totalCount}`
-                  : "Налаштуйте параметри пошуку"}
-              </SheetDescription>
-            </SheetHeader>
-
-            <div className="flex-1 space-y-5 overflow-y-auto p-4">
-              {/* Sources */}
-              <div className="space-y-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Джерело
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  {SOURCE_OPTIONS.map((src) => {
-                    const checked = (filters.sources ?? []).includes(src.value);
-                    return (
-                      <label
-                        key={src.value}
-                        className="flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-sm hover:bg-muted/50"
-                      >
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={() =>
-                            setFilters({
-                              sources: toggleInArray(filters.sources, src.value),
-                            })
-                          }
-                        />
-                        <SourceLogo source={src.value} className="h-3.5" />
-                        <span>{src.label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-
-              {/* Remont */}
-              <div className="space-y-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Стан / Ремонт
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  {REMONT_OPTIONS.map((rem) => {
-                    const checked = (filters.remonts ?? []).includes(rem.value);
-                    return (
-                      <label
-                        key={rem.value}
-                        className="flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-sm hover:bg-muted/50"
-                      >
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={() =>
-                            setFilters({
-                              remonts: toggleInArray(filters.remonts, rem.value),
-                            })
-                          }
-                        />
-                        <span>{rem.label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-
-              {/* Heating */}
-              <div className="space-y-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Опалення
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {HEATING_OPTIONS.map((opt) => (
-                    <Button
-                      key={opt.value}
-                      type="button"
-                      size="sm"
-                      variant={
-                        (filters.heating ?? "any") === opt.value
-                          ? "default"
-                          : "outline"
-                      }
-                      onClick={() => setFilters({ heating: opt.value })}
-                    >
-                      {opt.label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-
-              <Separator />
-
-              {/* Amenities & Visibility */}
-              <div className="space-y-3">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Зручності та показ
-                </span>
-
-                <label className="flex items-center justify-between gap-3 text-sm">
-                  <span>Двоспальне ліжко</span>
-                  <Switch
-                    checked={Boolean(filters.onlyDoubleBed)}
-                    onCheckedChange={(checked) =>
-                      setFilters({ onlyDoubleBed: checked })
-                    }
-                  />
-                </label>
-
-                <label className="flex items-center justify-between gap-3 text-sm">
-                  <span>Лише з ванною (без душу)</span>
-                  <Switch
-                    checked={Boolean(filters.onlyBathtub)}
-                    onCheckedChange={(checked) =>
-                      setFilters({ onlyBathtub: checked })
-                    }
-                  />
-                </label>
-
-                <label className="flex items-center justify-between gap-3 text-sm">
-                  <span>Приховувати приховані</span>
-                  <Switch
-                    checked={filters.hideHidden ?? true}
-                    onCheckedChange={(checked) =>
-                      setFilters({ hideHidden: checked })
-                    }
-                  />
-                </label>
-              </div>
-
-              <Separator />
-
-              {/* Status */}
-              <div className="space-y-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Статус
-                </span>
-                <Select
-                  value={filters.status ?? "all"}
-                  onValueChange={(val) =>
-                    setFilters({
-                      status: (val as FlatStatus | "all") ?? "all",
-                    })
-                  }
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {STATUS_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <SheetFooter className="border-t p-4">
-              <div className="flex w-full items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="flex-1 gap-1.5"
-                  onClick={resetFilters}
-                >
-                  <RotateCcwIcon className="size-3.5" />
-                  <span>Скинути</span>
-                </Button>
-                <Button
-                  type="button"
-                  className="flex-1"
-                  onClick={() => setSheetOpen(false)}
-                >
-                  Показати {typeof totalCount === "number" ? `(${totalCount})` : ""}
-                </Button>
-              </div>
-            </SheetFooter>
-          </SheetContent>
-        </Sheet>
-
-        {/* Clear All */}
         {activeFilterCount > 0 && (
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="xs"
             onClick={resetFilters}
-            className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground"
+            className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
           >
-            <RotateCcwIcon className="size-3.5" />
-            <span>Скинути</span>
+            <RotateCcwIcon className="size-3" />
+            Скинути ({activeFilterCount})
           </Button>
         )}
       </div>
-
-      {/* Active filter chips */}
-      {activeChips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {activeChips.map((chip) => (
-            <Badge
-              key={chip.key}
-              variant="secondary"
-              className="gap-1 pr-1 text-xs font-normal"
-            >
-              <span>{chip.label}</span>
-              <button
-                type="button"
-                onClick={chip.onRemove}
-                className="rounded-full p-0.5 hover:bg-muted-foreground/20"
-                aria-label={`Видалити фільтр ${chip.label}`}
-              >
-                <XIcon className="size-3" />
-              </button>
-            </Badge>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
