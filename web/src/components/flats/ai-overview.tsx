@@ -1,11 +1,11 @@
 "use client";
 
-import { RefreshCw } from "lucide-react";
+import { Check, Clock, Loader2, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { FlatListing } from "@/types/flat";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { GeminiBadge } from "./gemini-badge";
+import { GeminiBadge, GeminiIcon } from "./gemini-badge";
 import {
   REMONT_LABELS,
   formatBathtubStatus,
@@ -30,6 +30,8 @@ const TONE_CLASS: Record<"positive" | "negative" | "neutral", string> = {
   neutral: "border-border bg-muted/60 text-muted-foreground",
 };
 
+type StepState = "done" | "active" | "pending";
+
 export function AiOverview({
   flat,
   onRecheck,
@@ -40,6 +42,30 @@ export function AiOverview({
   const bed = formatBedStatus(flat.doubleBed);
   const bathtub = formatBathtubStatus(flat.bathtub);
   const washer = formatWashingMachineStatus(flat.washingMachine);
+  const checked = isGeminiChecked(flat);
+  const isQueued =
+    flat.recheckRequested ||
+    flat.recheckStatus === "pending" ||
+    flat.recheckStatus === "processing";
+  const isProcessing = flat.recheckStatus === "processing" || isRechecking;
+
+  const progressPct = checked ? 100 : isProcessing ? 72 : isQueued ? 50 : 28;
+
+  const steps: { label: string; state: StepState }[] = [
+    { label: "Парсинг", state: "done" },
+    {
+      label: "Черга AI",
+      state: checked ? "done" : isQueued ? "active" : "pending",
+    },
+    {
+      label: "Аналіз фото",
+      state: checked ? "done" : isProcessing ? "active" : "pending",
+    },
+    {
+      label: "Вердикт",
+      state: checked ? "done" : "pending",
+    },
+  ];
 
   const roomCoverage = [
     { label: `Кімната x${flat.roomsShown}`, ok: flat.roomsShown > 0 },
@@ -54,8 +80,10 @@ export function AiOverview({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Badge className={cn("text-xs", scoreMeta.badgeClass)}>{scoreMeta.label}</Badge>
-          {isGeminiChecked(flat) ? (
+          {checked ? (
             <GeminiBadge />
+          ) : isQueued ? (
+            <GeminiBadge queued />
           ) : (
             <Badge variant="outline" className="text-xs text-muted-foreground">
               Очікує Gemini
@@ -69,13 +97,74 @@ export function AiOverview({
         <Button
           type="button"
           size="sm"
-          variant={flat.recheckRequested ? "secondary" : "outline"}
-          disabled={flat.recheckRequested || isRechecking}
+          variant={isQueued ? "secondary" : "outline"}
+          disabled={isQueued || isRechecking}
           onClick={() => onRecheck?.(flat.id)}
         >
-          <RefreshCw className={cn("h-3.5 w-3.5", isRechecking && "animate-spin")} />
-          {flat.recheckRequested ? "Queued" : "Queue Gemini Re-check"}
+          {isQueued || isRechecking ? (
+            <GeminiIcon className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <RefreshCw className="h-3.5 w-3.5" />
+          )}
+          {isProcessing
+            ? "Обробка..."
+            : isQueued
+              ? "В черзі AI"
+              : checked
+                ? "Перевірити ще раз"
+                : "Запустити Gemini"}
         </Button>
+      </div>
+
+      {/* 4-Stage Visual Pipeline Progress */}
+      <div className="space-y-2 rounded-lg border bg-muted/25 p-3">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="font-medium text-muted-foreground">
+            {checked
+              ? "Повний AI аналіз завершено"
+              : isProcessing
+                ? "Gemini аналізує фото та текст..."
+                : isQueued
+                  ? "У послідовній черзі agy-runner (ліміт 20/10 хв)"
+                  : "Поки лише базовий парсинг тексту"}
+          </span>
+          <span className="font-semibold tabular-nums">{progressPct}%</span>
+        </div>
+
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+          <div
+            style={{ width: `${progressPct}%` }}
+            className={cn(
+              "h-full rounded-full bg-gradient-to-r from-blue-500 via-indigo-500 to-rose-500 transition-all duration-500",
+              isQueued && !checked && "animate-pulse"
+            )}
+          />
+        </div>
+
+        <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+          {steps.map((step) => (
+            <div
+              key={step.label}
+              className={cn(
+                "flex items-center gap-1 rounded px-1.5 py-1 text-[11px]",
+                step.state === "done" &&
+                  "bg-emerald-500/10 font-medium text-emerald-700 dark:text-emerald-300",
+                step.state === "active" &&
+                  "bg-indigo-500/10 font-medium text-indigo-700 dark:text-indigo-300",
+                step.state === "pending" && "text-muted-foreground"
+              )}
+            >
+              {step.state === "done" ? (
+                <Check className="h-3 w-3 shrink-0" />
+              ) : step.state === "active" ? (
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+              ) : (
+                <Clock className="h-3 w-3 shrink-0 opacity-60" />
+              )}
+              <span className="truncate">{step.label}</span>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Amenity pills */}
@@ -119,7 +208,11 @@ export function AiOverview({
             ))}
           </ol>
         ) : (
-          <p className="text-xs text-muted-foreground">Немає нотаток від Gemini.</p>
+          <p className="text-xs text-muted-foreground">
+            {isQueued
+              ? "Очікуємо відповідь Gemini..."
+              : "Нотаток ще немає — натисніть «Запустити Gemini»."}
+          </p>
         )}
       </div>
 

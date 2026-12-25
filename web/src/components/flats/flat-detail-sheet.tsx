@@ -237,7 +237,11 @@ export function FlatDetailSheet({
               <Badge className={cn("text-xs", scoreMeta.badgeClass)}>
                 {scoreMeta.label}
               </Badge>
-              {isGeminiChecked(flat) && <GeminiBadge />}
+              {isGeminiChecked(flat) ? (
+                <GeminiBadge />
+              ) : flat.recheckRequested ? (
+                <GeminiBadge queued />
+              ) : null}
               <SourceBadge source={flat.source} sourceLabel={flat.sourceLabel} />
               <Button
                 type="button"

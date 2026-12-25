@@ -3,6 +3,7 @@ export type Remont = "novobudova" | "norm" | "babkin" | "vsratyi" | "unknown";
 export type Heating = "individual" | "central" | "unknown";
 export type Seller = "owner" | "agency" | "unknown";
 export type FlatStatus = "new" | "viewed" | "saved" | "contacted" | "hidden";
+export type RecheckStatus = "idle" | "pending" | "processing" | "done" | "failed";
 export type BedStatus = "yes" | "no" | "unknown";
 export type BathtubStatus = "bathtub" | "shower" | "unknown";
 export type WashingMachineStatus = "front_load" | "top_load" | "none" | "unknown";
@@ -54,6 +55,8 @@ export interface FlatListing {
   status: FlatStatus;
   userNote: string;
   recheckRequested: boolean;
+  recheckStatus?: RecheckStatus;
+  recheckRequestedAt?: string | null;
 }
 
 export const LVIV_DISTRICTS = [

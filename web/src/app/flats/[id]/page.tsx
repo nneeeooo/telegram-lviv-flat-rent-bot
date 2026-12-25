@@ -77,6 +77,11 @@ export default function FlatDetailPage() {
       }
       return res.json();
     },
+    refetchInterval: (query) => {
+      const d = query.state.data;
+      const item = d ? ("item" in d ? d.item : d) : null;
+      return item?.recheckRequested ? 5_000 : false;
+    },
   });
 
   const flat: FlatListing | null = React.useMemo(() => {

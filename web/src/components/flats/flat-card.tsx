@@ -157,9 +157,11 @@ export const FlatCard = React.memo(function FlatCard({
         <div className="pointer-events-none absolute top-2 left-2 flex flex-wrap items-center gap-1.5">
           <Badge className={cn("shadow-xs", scoreMeta.badgeClass)}>{scoreMeta.label}</Badge>
           <SourceBadge source={flat.source} sourceLabel={flat.sourceLabel} />
-          {isGeminiChecked(flat) && (
+          {isGeminiChecked(flat) ? (
             <GeminiBadge compact className="pointer-events-auto" />
-          )}
+          ) : flat.recheckRequested ? (
+            <GeminiBadge compact queued className="pointer-events-auto" />
+          ) : null}
         </div>
 
         {/* Top-right quick actions */}

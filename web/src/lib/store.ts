@@ -18,6 +18,7 @@ import type {
   FlatSource,
   FlatStatus,
   Heating,
+  RecheckStatus,
   Remont,
   Seller,
   StreetStat,
@@ -112,7 +113,22 @@ async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
     if (arr) arr.push(p.url);
     else photosById.set(p.listingId, [p.url]);
   }
-  const recheckIds = new Set(recheckRows.map((r) => r.listingId));
+  const recheckById = new Map<string, { status: RecheckStatus; requestedAt: string }>();
+  for (const r of recheckRows) {
+    if (!recheckById.has(r.listingId)) {
+      const st: RecheckStatus =
+        r.status === "pending" ||
+        r.status === "processing" ||
+        r.status === "done" ||
+        r.status === "failed"
+          ? r.status
+          : "idle";
+      recheckById.set(r.listingId, {
+        status: st,
+        requestedAt: r.requestedAt.toISOString(),
+      });
+    }
+  }
   const prevPriceById = new Map<string, number>();
   for (const h of priceHistoryRows) {
     if (!prevPriceById.has(h.listingId)) {
@@ -171,7 +187,9 @@ async function loadAllFromDb(db: Database): Promise<FlatListing[]> {
       photos: photosById.get(row.id) ?? [],
       status: (st?.status ?? "new") as FlatStatus,
       userNote: st?.userNote ?? "",
-      recheckRequested: recheckIds.has(row.id),
+      recheckRequested: recheckById.has(row.id),
+      recheckStatus: recheckById.get(row.id)?.status ?? "idle",
+      recheckRequestedAt: recheckById.get(row.id)?.requestedAt ?? null,
     };
   });
 
@@ -374,6 +392,14 @@ export async function getFlatById(id: string): Promise<FlatListing | null> {
     userNote: st?.userNote ?? "",
     recheckRequested:
       latestRecheck?.status === "pending" || latestRecheck?.status === "processing",
+    recheckStatus:
+      latestRecheck?.status === "pending" ||
+      latestRecheck?.status === "processing" ||
+      latestRecheck?.status === "done" ||
+      latestRecheck?.status === "failed"
+        ? (latestRecheck.status as RecheckStatus)
+        : "idle",
+    recheckRequestedAt: latestRecheck?.requestedAt.toISOString() ?? null,
   };
 }
 
@@ -425,6 +451,8 @@ export async function requestRecheck(id: string): Promise<boolean> {
     const target = store.listings.find((item) => item.id === id);
     if (!target) return false;
     target.recheckRequested = true;
+    target.recheckStatus = "pending";
+    target.recheckRequestedAt = new Date().toISOString();
     return true;
   }
 
