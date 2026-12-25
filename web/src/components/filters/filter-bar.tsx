@@ -48,13 +48,14 @@ import { Switch } from "@/components/ui/switch";
 import { ALL_STREETS, shortStreetName } from "@/lib/streets";
 import { cn } from "@/lib/utils";
 import { SourceLogo } from "@/components/flats/source-badge";
-import type {
-  FlatFilters,
-  FlatSource,
-  FlatStatus,
-  Heating,
-  Remont,
-  StreetStat,
+import {
+  LVIV_DISTRICTS,
+  type FlatFilters,
+  type FlatSource,
+  type FlatStatus,
+  type Heating,
+  type Remont,
+  type StreetStat,
 } from "@/types/flat";
 
 export interface FilterBarProps {
@@ -142,6 +143,7 @@ export function FilterBar({
   totalCount,
   streets: liveStreets,
 }: FilterBarProps) {
+  const [districtsOpen, setDistrictsOpen] = useState(false);
   const [streetsOpen, setStreetsOpen] = useState(false);
   const [priceOpen, setPriceOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -187,6 +189,10 @@ export function FilterBar({
     [sourceStreets]
   );
 
+  const selectedDistricts = useMemo(
+    () => filters.districts ?? [],
+    [filters.districts]
+  );
   const selectedStreets = useMemo(
     () => (filters.streets ?? []).map((s) => shortStreetName(s)),
     [filters.streets]
@@ -215,6 +221,17 @@ export function FilterBar({
 
   const extraChips = useMemo(() => {
     const chips: { key: string; label: string; onRemove: () => void }[] = [];
+
+    for (const dist of selectedDistricts) {
+      chips.push({
+        key: `dist-${dist}`,
+        label: `${dist} р-н`,
+        onRemove: () =>
+          setFilters({
+            districts: selectedDistricts.filter((d) => d !== dist),
+          }),
+      });
+    }
 
     for (const st of selectedStreets) {
       chips.push({
@@ -305,6 +322,7 @@ export function FilterBar({
 
     return chips;
   }, [
+    selectedDistricts,
     selectedStreets,
     hasPriceFilter,
     priceLabel,
@@ -345,7 +363,68 @@ export function FilterBar({
           )}
         </div>
 
-        {/* 2. Streets Combobox */}
+        {/* 2. Districts Popover */}
+        <Popover open={districtsOpen} onOpenChange={setDistrictsOpen}>
+          <PopoverTrigger
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                className={cn(
+                  "h-8 gap-1.5",
+                  selectedDistricts.length > 0 && ACTIVE_PILL
+                )}
+              />
+            }
+          >
+            <span>
+              {selectedDistricts.length === 1
+                ? selectedDistricts[0]
+                : "Район"}
+            </span>
+            {selectedDistricts.length > 1 && (
+              <Badge variant="default" className="h-4 px-1.5 text-[10px]">
+                {selectedDistricts.length}
+              </Badge>
+            )}
+            <ChevronDownIcon className="size-3.5 opacity-60" />
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-56 space-y-1 p-2">
+            {LVIV_DISTRICTS.map((dist) => {
+              const checked = selectedDistricts.includes(dist);
+              return (
+                <label
+                  key={dist}
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/60"
+                >
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={() =>
+                      setFilters({
+                        districts: toggleInArray(selectedDistricts, dist),
+                      })
+                    }
+                  />
+                  <span>{dist}</span>
+                </label>
+              );
+            })}
+            {selectedDistricts.length > 0 && (
+              <div className="border-t pt-1.5">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="w-full"
+                  onClick={() => setFilters({ districts: [] })}
+                >
+                  Усі райони
+                </Button>
+              </div>
+            )}
+          </PopoverContent>
+        </Popover>
+
+        {/* 3. Streets Combobox */}
         <Popover open={streetsOpen} onOpenChange={setStreetsOpen}>
           <PopoverTrigger
             render={

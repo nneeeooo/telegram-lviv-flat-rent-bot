@@ -107,9 +107,6 @@ export function Navbar() {
               L
             </span>
             <span className="hidden sm:inline">Lviv Flats</span>
-            <span className="hidden text-xs font-normal text-muted-foreground md:inline">
-              Франківський
-            </span>
           </Link>
 
           <nav className="flex items-center gap-1">

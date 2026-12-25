@@ -19,6 +19,7 @@ import type {
 
 const parsers = {
   q: parseAsString,
+  districts: parseAsArrayOf(parseAsString),
   streets: parseAsArrayOf(parseAsString),
   minPrice: parseAsInteger,
   maxPrice: parseAsInteger,
@@ -53,6 +54,9 @@ export function serializeFlatFilters(filters: FlatFilters): string {
 
   if (filters.q?.trim()) {
     params.set("q", filters.q.trim());
+  }
+  if (filters.districts?.length) {
+    params.set("districts", filters.districts.join(","));
   }
   if (filters.streets?.length) {
     params.set("streets", filters.streets.join(","));
@@ -121,6 +125,7 @@ export function useFlatFilters() {
   const filters: FlatFilters = useMemo(
     () => ({
       q: query.q ?? undefined,
+      districts: query.districts?.length ? query.districts : undefined,
       streets: query.streets?.length ? query.streets : undefined,
       minPrice: query.minPrice ?? undefined,
       maxPrice: query.maxPrice ?? undefined,
@@ -150,6 +155,9 @@ export function useFlatFilters() {
 
       if ("q" in patch) {
         next.q = patch.q?.trim() ? patch.q : null;
+      }
+      if ("districts" in patch) {
+        next.districts = patch.districts?.length ? patch.districts : null;
       }
       if ("streets" in patch) {
         next.streets = patch.streets?.length ? patch.streets : null;
@@ -218,6 +226,7 @@ export function useFlatFilters() {
   const resetFilters = useCallback(() => {
     void setQuery({
       q: null,
+      districts: null,
       streets: null,
       minPrice: null,
       maxPrice: null,
@@ -242,6 +251,7 @@ export function useFlatFilters() {
   const activeFilterCount = useMemo(() => {
     let count = 0;
     if (filters.q?.trim()) count++;
+    if (filters.districts?.length) count++;
     if (filters.streets?.length) count++;
     if (filters.minPrice != null || filters.maxPrice != null) count++;
     if (filters.rooms?.length) count++;

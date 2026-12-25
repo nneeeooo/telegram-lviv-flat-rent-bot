@@ -192,6 +192,10 @@ function matchesRooms(flat: FlatListing, rooms: number[]): boolean {
 
 function applyFiltersAndSort(items: FlatListing[], filters: FlatFilters): FlatListing[] {
   const query = filters.q?.trim().toLowerCase() ?? "";
+  const districtSet =
+    filters.districts && filters.districts.length > 0
+      ? new Set(filters.districts.map((d) => d.toLowerCase()))
+      : null;
   const streetSet =
     filters.streets && filters.streets.length > 0
       ? new Set(filters.streets.map((s) => shortStreetName(s).toLowerCase()))
@@ -217,6 +221,10 @@ function applyFiltersAndSort(items: FlatListing[], filters: FlatFilters): FlatLi
         .join(" ")
         .toLowerCase();
       if (!hay.includes(query)) return false;
+    }
+
+    if (districtSet) {
+      if (!districtSet.has(flat.district.toLowerCase())) return false;
     }
 
     if (streetSet) {

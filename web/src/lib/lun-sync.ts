@@ -1,8 +1,34 @@
 import { ALL_STREETS, inZone } from "@/lib/streets";
 import { upsertListing, type UpsertListingInput } from "@/lib/store";
-import type { Heating, Seller } from "@/types/flat";
+import { LVIV_DISTRICTS, type Heating, type Seller } from "@/types/flat";
 
-const LUN_PAGE = "https://lun.ua/rent/lviv/flats-frankivskyi-district";
+const LUN_DISTRICT_PAGES: { district: string; url: string }[] = [
+  {
+    district: "Франківський",
+    url: "https://lun.ua/rent/lviv/flats-frankivskyi-district",
+  },
+  {
+    district: "Галицький",
+    url: "https://lun.ua/rent/lviv/flats-halytskyi-district",
+  },
+  {
+    district: "Личаківський",
+    url: "https://lun.ua/rent/lviv/flats-lychakivskyi-district",
+  },
+  {
+    district: "Залізничний",
+    url: "https://lun.ua/rent/lviv/flats-zaliznychnyi-district",
+  },
+  {
+    district: "Шевченківський",
+    url: "https://lun.ua/rent/lviv/flats-shevchenkivskyi-district",
+  },
+  {
+    district: "Сихівський",
+    url: "https://lun.ua/rent/lviv/flats-sykhivskyi-district",
+  },
+];
+
 const IMAGE_BASE = "https://market-images.lunstatic.net/lun-ua/1200/1200/images/";
 const USD_RATE = 41.5;
 const EUR_RATE = 45.0;
@@ -88,7 +114,20 @@ function extractCardsFromHtml(html: string): LunCard[] {
   }
 }
 
-function matchStreet(geo: string, header: string): { street: string | null; house: string | null } {
+function detectDistrict(geo: string, fallback: string): string {
+  const lower = geo.toLowerCase();
+  for (const d of LVIV_DISTRICTS) {
+    if (lower.includes(d.toLowerCase())) {
+      return d;
+    }
+  }
+  return fallback;
+}
+
+function matchStreet(
+  geo: string,
+  header: string
+): { street: string | null; house: string | null } {
   const combined = `${geo} ${header}`.toLowerCase();
   let matchedStreet: string | null = null;
 
@@ -100,6 +139,16 @@ function matchStreet(geo: string, header: string): { street: string | null; hous
     if (stem.length >= 4 && combined.includes(stem)) {
       matchedStreet = entry.shortName;
       break;
+    }
+  }
+
+  if (!matchedStreet && geo) {
+    const streetMatch = geo.match(
+      /(?:вул\.|вулиця|просп\.|пл\.|площа)\s*([^,]+)|^([^,]+?)\s*(?:вул\.|вулиця|просп\.)/i
+    );
+    const rawStreet = (streetMatch?.[1] ?? streetMatch?.[2] ?? "").trim();
+    if (rawStreet.length >= 3) {
+      matchedStreet = rawStreet;
     }
   }
 
@@ -132,8 +181,11 @@ function computeScore(
   return Math.max(1, Math.min(5, Math.round(score / 2)));
 }
 
-function cardToUpsertInput(card: LunCard): UpsertListingInput | null {
-  const url = card.urlRaw ?? `https://lun.ua/rent/lviv/flats-frankivskyi-district`;
+function cardToUpsertInput(
+  card: LunCard,
+  fallbackDistrict: string
+): UpsertListingInput | null {
+  const url = card.urlRaw ?? "https://lun.ua/rent/lviv/flats";
   const priceAmount = Math.round(card.price ?? 0);
   if (priceAmount <= 0) return null;
 
@@ -152,25 +204,35 @@ function cardToUpsertInput(card: LunCard): UpsertListingInput | null {
         ? Math.round(priceAmount * EUR_RATE)
         : priceAmount;
   const priceUsd =
-    priceCurrency === "USD"
-      ? priceAmount
-      : Math.round(priceUah / USD_RATE);
+    priceCurrency === "USD" ? priceAmount : Math.round(priceUah / USD_RATE);
 
-  const lon = Array.isArray(card.location) && card.location.length >= 2 ? card.location[0] : null;
-  const lat = Array.isArray(card.location) && card.location.length >= 2 ? card.location[1] : null;
+  const lon =
+    Array.isArray(card.location) && card.location.length >= 2
+      ? card.location[0]
+      : null;
+  const lat =
+    Array.isArray(card.location) && card.location.length >= 2
+      ? card.location[1]
+      : null;
   const geo = card.geo ?? "";
   const header = card.header ?? "";
+  const district = detectDistrict(geo, fallbackDistrict);
   const { street, house } = matchStreet(geo, header);
 
   const heating = normalizeHeating(card.heatingSystemName);
   const seller: Seller =
-    card.isOwner === true ? "owner" : card.isOwner === false ? "agency" : "unknown";
+    card.isOwner === true
+      ? "owner"
+      : card.isOwner === false
+        ? "agency"
+        : "unknown";
 
   const isDomria = url.includes("dom.ria.com");
   const isOlx =
     Boolean(card.site?.internalName?.includes("olx")) || url.includes("olx.");
   const isRieltor =
-    Boolean(card.site?.internalName?.includes("rieltor")) || url.includes("rieltor.ua");
+    Boolean(card.site?.internalName?.includes("rieltor")) ||
+    url.includes("rieltor.ua");
 
   const rawImages = (card.images ?? []).slice(0, 10);
   const photos = rawImages
@@ -221,8 +283,8 @@ function cardToUpsertInput(card: LunCard): UpsertListingInput | null {
     priceUsd,
     street,
     house,
-    district: "Франківський",
-    inZone: lat != null && lon != null ? inZone(lat, lon) : Boolean(street),
+    district,
+    inZone: lat != null && lon != null ? inZone(lat, lon) : false,
     lat,
     lon,
     rooms: card.roomCount ?? null,
@@ -256,26 +318,42 @@ export async function syncLunListings(): Promise<{
   fetched: number;
   synced: number;
 }> {
-  const res = await fetch(LUN_PAGE, {
-    headers: {
-      "User-Agent": "telegram-lviv-flat-rent-bot (personal, sync)",
-      Accept: "text/html,application/xhtml+xml",
-    },
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw new Error(`LUN fetch failed: ${res.status}`);
+  const pageResults = await Promise.all(
+    LUN_DISTRICT_PAGES.map(async ({ district, url }) => {
+      try {
+        const res = await fetch(url, {
+          headers: {
+            "User-Agent": "telegram-lviv-flat-rent-bot (personal, sync)",
+            Accept: "text/html,application/xhtml+xml",
+          },
+          cache: "no-store",
+        });
+        if (!res.ok) return [] as UpsertListingInput[];
+        const html = await res.text();
+        return extractCardsFromHtml(html)
+          .slice(0, 15)
+          .map((c) => cardToUpsertInput(c, district))
+          .filter((x): x is UpsertListingInput => Boolean(x));
+      } catch {
+        return [] as UpsertListingInput[];
+      }
+    })
+  );
+
+  const deduped = new Map<number | string, UpsertListingInput>();
+  for (const list of pageResults) {
+    for (const item of list) {
+      if (!deduped.has(item.id)) {
+        deduped.set(item.id, item);
+      }
+    }
   }
-  const html = await res.text();
-  const cards = extractCardsFromHtml(html);
 
   let synced = 0;
-  for (const card of cards.slice(0, 40)) {
-    const input = cardToUpsertInput(card);
-    if (!input) continue;
+  for (const input of deduped.values()) {
     await upsertListing(input);
     synced++;
   }
 
-  return { fetched: cards.length, synced };
+  return { fetched: deduped.size, synced };
 }

@@ -67,6 +67,7 @@ export function parseFlatFiltersFromSearchParams(
 
   return {
     q: sp.get("q") ?? defaults.q,
+    districts: parseList(sp, "districts") ?? defaults.districts,
     streets: parseList(sp, "streets") ?? defaults.streets,
     minPrice: parseNum(sp, "minPrice") ?? defaults.minPrice,
     maxPrice: parseNum(sp, "maxPrice") ?? defaults.maxPrice,

@@ -88,6 +88,7 @@ export async function GET(request: NextRequest) {
 
   const hasSelectionFilter = Boolean(
     filters.q ||
+      filters.districts?.length ||
       filters.streets?.length ||
       filters.minPrice !== undefined ||
       filters.maxPrice !== undefined ||

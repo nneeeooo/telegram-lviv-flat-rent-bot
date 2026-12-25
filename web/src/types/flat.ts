@@ -56,8 +56,18 @@ export interface FlatListing {
   recheckRequested: boolean;
 }
 
+export const LVIV_DISTRICTS = [
+  "Франківський",
+  "Галицький",
+  "Личаківський",
+  "Залізничний",
+  "Шевченківський",
+  "Сихівський",
+] as const;
+
 export interface FlatFilters {
   q?: string;
+  districts?: string[];
   streets?: string[];
   minPrice?: number;
   maxPrice?: number;
