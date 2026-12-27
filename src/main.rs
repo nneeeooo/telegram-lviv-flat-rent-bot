@@ -16,6 +16,7 @@ mod session;
 mod state;
 mod tg;
 mod userbot;
+mod web_sync;
 mod zone;
 
 use anyhow::{Context, Result};
@@ -129,7 +130,7 @@ async fn evaluate_with_agy(
     http: &reqwest::Client,
     bot: &tg::Bot,
     progress_chats: &[i64],
-) -> Result<(String, Vec<(String, String)>), Skip> {
+) -> Result<web_sync::Evaluated, Skip> {
     let mut p = l.facts.clone().unwrap_or_else(|| parse::parse(&l.text));
     let mut place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
     let mut phone = l.phone.clone();
@@ -243,6 +244,7 @@ async fn evaluate_with_agy(
         }
     }
 
+    let published_unix = l.published_unix.unwrap_or_else(now_unix);
     let card = l.card_full(
         &p,
         &place,
@@ -252,9 +254,22 @@ async fn evaluate_with_agy(
         &text_notes,
         coords,
         Some(cfg.filter.max_price_uah),
-        l.published_unix.or_else(|| Some(now_unix())),
+        Some(published_unix),
     );
-    Ok((card, l.buttons(&place, coords)))
+    let buttons = l.buttons(&place, coords);
+    Ok(web_sync::Evaluated {
+        card,
+        buttons,
+        parsed: p,
+        place,
+        coords,
+        phone,
+        review,
+        text_notes,
+        max_price_uah: cfg.filter.max_price_uah,
+        published_unix,
+        rates,
+    })
 }
 
 /// Max photos attached to one delivered Telegram album (Telegram max is 10).
@@ -264,13 +279,16 @@ const DELIVERY_MAX_PHOTOS: usize = 10;
 /// - 1 photo + short card (<=1000 chars): single `sendPhoto` with caption + inline buttons.
 /// - 2..=10 photos: `sendMediaGroup` album (up to 10 photos; Telegram forbids inline buttons on albums),
 ///   followed immediately by card text + inline buttons (`[source]` + `[🗺️ Maps]`).
+#[allow(clippy::too_many_arguments)]
 async fn deliver(
     user: &userbot::Userbot,
+    http: Option<&reqwest::Client>,
     bot: &tg::Bot,
     chats: &[i64],
     l: &Listing,
     card: &str,
     buttons: &[(String, String)],
+    evaluated: Option<&web_sync::Evaluated>,
 ) -> Result<()> {
     let mut photos = Vec::new();
     if l.send_album {
@@ -313,7 +331,12 @@ async fn deliver(
     }
     match (delivered, last_err) {
         (0, Some(e)) => Err(e),
-        _ => Ok(()),
+        _ => {
+            if let (Some(http), Some(ev)) = (http, evaluated) {
+                web_sync::push_to_web(http, l, ev, &photos).await;
+            }
+            Ok(())
+        }
     }
 }
 
@@ -377,7 +400,7 @@ async fn main() -> Result<()> {
             for (l, card) in &cards {
                 if send {
                     let place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
-                    deliver(&user, &bot, &chats, l, card, &l.buttons(&place, l.coords)).await?;
+                    deliver(&user, None, &bot, &chats, l, card, &l.buttons(&place, l.coords), None).await?;
                     tokio::time::sleep(Duration::from_millis(1100)).await; // Bot API: ~1 msg/s per chat
                 } else {
                     println!("---\n{card}");
@@ -797,7 +820,7 @@ async fn run_reply_test(
         st.save().ok();
     }
     match res {
-        Ok((card, buttons)) => deliver(user, bot, &[chat], &l, &card, &buttons).await?,
+        Ok(ev) => deliver(user, Some(http), bot, &[chat], &l, &ev.card, &ev.buttons, Some(&ev)).await?,
         Err(skip) => bot.send(chat, &format!("🧪 Перевірка: пост відсіяно ({skip:?})\n🔗 {}", l.url)).await?,
     }
     Ok(())
@@ -808,7 +831,7 @@ async fn send_cards(user: &userbot::Userbot, bot: &tg::Bot, chats: &[i64], cards
     for (l, card) in cards {
         if send {
             let place = l.place.clone().unwrap_or_else(|| zone::place(&l.text));
-            deliver(user, bot, chats, l, card, &l.buttons(&place, l.coords)).await?;
+            deliver(user, None, bot, chats, l, card, &l.buttons(&place, l.coords), None).await?;
             tokio::time::sleep(Duration::from_millis(1100)).await;
         } else {
             println!("---\n{card}");
@@ -837,12 +860,12 @@ async fn check_lun(
     // Oldest first, so the chat reads in posting order.
     for l in lun::fetch(http, page).await?.iter().rev() {
         let show_progress = if !first_run || sent < FIRST_RUN { chats } else { &[] };
-        if let Ok((card, buttons)) = evaluate_with_agy(l, cfg, rates, st, agy, user, http, bot, show_progress).await {
+        if let Ok(ev) = evaluate_with_agy(l, cfg, rates, st, agy, user, http, bot, show_progress).await {
             if !first_run || sent < FIRST_RUN {
                 if sent > 0 {
                     tokio::time::sleep(Duration::from_millis(1100)).await;
                 }
-                deliver(user, bot, chats, l, &card, &buttons).await?;
+                deliver(user, Some(http), bot, chats, l, &ev.card, &ev.buttons, Some(&ev)).await?;
                 sent += 1;
             }
         }
@@ -895,8 +918,8 @@ async fn check_today(
     let since = today_start_unix(now);
     let mut sent = 0;
     for l in user.fetch_since(src, since).await? {
-        if let Ok((card, buttons)) = evaluate_with_agy(&l, cfg, rates, st, agy, user, http, bot, chats).await {
-            deliver(user, bot, chats, &l, &card, &buttons).await?;
+        if let Ok(ev) = evaluate_with_agy(&l, cfg, rates, st, agy, user, http, bot, chats).await {
+            deliver(user, Some(http), bot, chats, &l, &ev.card, &ev.buttons, Some(&ev)).await?;
             tokio::time::sleep(Duration::from_millis(1100)).await;
             sent += 1;
         }
@@ -929,11 +952,11 @@ async fn check(
     let reviewed = listings.len();
     let mut sent = 0;
     for l in listings {
-        if let Ok((card, buttons)) = evaluate_with_agy(&l, cfg, rates, st, agy, user, http, bot, chats).await {
+        if let Ok(ev) = evaluate_with_agy(&l, cfg, rates, st, agy, user, http, bot, chats).await {
             if sent > 0 {
                 tokio::time::sleep(Duration::from_millis(1100)).await;
             }
-            deliver(user, bot, chats, &l, &card, &buttons).await?;
+            deliver(user, Some(http), bot, chats, &l, &ev.card, &ev.buttons, Some(&ev)).await?;
             sent += 1;
         }
         st.last_seen.insert(src.name.clone(), l.id);

@@ -37,12 +37,12 @@ podman build -q -t localhost/flats-web:latest -f "$D/Containerfile.prebuilt" "$D
 QUADLET="$HOME/.config/containers/systemd/flats-web.container"
 QUADLET_CHANGED=0
 if [ -f "$QUADLET" ]; then
-  if ! grep -q '^Environment=AGY_RUNNER_URL=' "$QUADLET"; then
-    sed -i '/^EnvironmentFile=/a Environment=AGY_RUNNER_URL=http://agy-runner:8080' "$QUADLET"
+  if grep -q '^Environment=AGY_RUNNER_URL=' "$QUADLET"; then
+    sed -i '/^Environment=AGY_RUNNER_URL=/d' "$QUADLET"
     QUADLET_CHANGED=1
   fi
-  if ! grep -q '^Secret=agy-runner-token,' "$QUADLET"; then
-    sed -i '/^Secret=flats-ingest-token,/a Secret=agy-runner-token,type=env,target=AGY_RUNNER_TOKEN' "$QUADLET"
+  if grep -q '^Secret=agy-runner-token,' "$QUADLET"; then
+    sed -i '/^Secret=agy-runner-token,/d' "$QUADLET"
     QUADLET_CHANGED=1
   fi
 fi
@@ -60,9 +60,6 @@ done
 echo "Service: $(systemctl --user is-active flats-web.service)"
 echo "Login HTTP: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8095/login)"
 echo "Worker HTTP: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8095/maplibre-gl-worker.mjs)"
-TOK=$(podman exec flats-web printenv INGEST_TOKEN)
-echo "Agy chat remake: $(curl -s --max-time 60 -X POST "http://127.0.0.1:8095/api/ai-queue/reset-chat?init=1" -H "Authorization: Bearer $TOK")"
-echo "LUN sync: $(curl -s -X POST http://127.0.0.1:8095/api/sync/lun -H "Authorization: Bearer $TOK")"
 '@
     $RemoteScriptLf = $RemoteScript -replace "`r`n", "`n"
     $LocalSh = Join-Path $StageDir "remote.sh"

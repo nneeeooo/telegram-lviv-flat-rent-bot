@@ -49,11 +49,9 @@ export const FlatCard = React.memo(function FlatCard({
   onSelect,
   onHover,
   onStatusChange,
-  onQuickRecheck,
 }: FlatCardProps) {
   const [carouselApi, setCarouselApi] = React.useState<CarouselApi>();
   const [currentSlide, setCurrentSlide] = React.useState(0);
-  const [isQueueingAi, setIsQueueingAi] = React.useState(false);
 
   const photos = flat.photos.slice(0, 10);
   const scoreMeta = getScoreMeta(flat.score);
@@ -61,7 +59,6 @@ export const FlatCard = React.memo(function FlatCard({
   const isSaved = flat.status === "saved";
   const isHidden = flat.status === "hidden";
   const checked = isGeminiChecked(flat);
-  const isAiQueued = flat.recheckRequested || isQueueingAi;
 
   const pricePerSqm =
     flat.area != null && flat.area > 0 && flat.priceUah > 0
@@ -106,21 +103,6 @@ export const FlatCard = React.memo(function FlatCard({
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       onSelect?.(flat);
-    }
-  };
-
-  const handleQuickRecheckClick = async (
-    e: React.MouseEvent<HTMLButtonElement>
-  ) => {
-    e.stopPropagation();
-    if (!onQuickRecheck || isAiQueued) return;
-    setIsQueueingAi(true);
-    try {
-      await onQuickRecheck(flat.id);
-    } catch {
-      // handled upstream
-    } finally {
-      setIsQueueingAi(false);
     }
   };
 
@@ -348,26 +330,7 @@ export const FlatCard = React.memo(function FlatCard({
             <GeminiIcon className="size-3" />
             Gemini
           </span>
-        ) : isAiQueued ? (
-          <span className="inline-flex shrink-0 items-center gap-1 font-medium text-amber-600 dark:text-amber-400">
-            <GeminiIcon className="size-3 animate-spin" />
-            В черзі AI
-          </span>
-        ) : onQuickRecheck ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={handleQuickRecheckClick}
-            className="group/ai -mr-1.5 h-6 gap-1 px-1.5 text-xs text-muted-foreground"
-          >
-            <GeminiIcon className="size-3 opacity-50 grayscale group-hover/ai:opacity-100 group-hover/ai:grayscale-0" />
-            <span className="group-hover/ai:hidden">Без AI</span>
-            <span className="hidden group-hover/ai:inline">Запустити AI</span>
-          </Button>
-        ) : (
-          <span>Без AI</span>
-        )}
+        ) : null}
       </CardFooter>
     </Card>
   );

@@ -79,10 +79,8 @@ function getState(): WorkerRuntimeState {
 }
 
 function getAgyConfig(): { url: string; token: string } | null {
-  const url = (process.env.AGY_RUNNER_URL ?? "").trim().replace(/\/+$/, "");
-  const token = (process.env.AGY_RUNNER_TOKEN ?? "").trim();
-  if (!url || !token) return null;
-  return { url, token };
+  // Web-side AI worker is disabled: all AI reviews come strictly from telegram-lviv-flat-rent-bot via /api/ingest.
+  return null;
 }
 
 export function isAgyConfigured(): boolean {

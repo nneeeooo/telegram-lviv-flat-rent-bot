@@ -4,8 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
 import {
   BarChart3,
   Building2,
@@ -17,12 +16,11 @@ import {
   LogOut,
   MapPin,
   Moon,
-  RefreshCw,
   Search,
   Sun,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Avatar, AvatarBadge, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -35,18 +33,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
-import { Spinner } from "@/components/ui/spinner";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { GeminiIcon } from "@/components/flats/gemini-badge";
 import { CommandPalette } from "@/components/command-palette";
 
 const NAV_ITEMS = [
   { href: "/", label: "Пошук", icon: Building2 },
-  { href: "/queue", label: "Черга AI", icon: Layers, showQueueBadges: true },
+  { href: "/queue?tab=incoming", label: "Нові", icon: Layers, showQueueBadges: true },
   { href: "/saved", label: "Збережені", icon: Heart },
   { href: "/streets", label: "Вулиці", icon: MapPin },
   { href: "/analysis", label: "Аналіз", icon: BarChart3 },
@@ -73,7 +69,6 @@ function getInitials(name?: string, email?: string): string {
 export const Navbar = React.memo(function Navbar() {
   const pathname = usePathname();
   const isLoginPage = pathname === "/login";
-  const queryClient = useQueryClient();
   const { resolvedTheme, setTheme } = useTheme();
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
@@ -83,45 +78,14 @@ export const Navbar = React.memo(function Navbar() {
     setTheme(dark ? "light" : "dark");
   }, [dark, setTheme]);
 
-  const syncMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch("/api/sync/trigger", { method: "POST" });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        throw new Error(body?.error || "Помилка оновлення");
-      }
-      return res.json() as Promise<{ ok: boolean; synced?: number }>;
-    },
-    onSuccess: (res) => {
-      queryClient.invalidateQueries({ queryKey: ["flats"] });
-      queryClient.invalidateQueries({ queryKey: ["queue"] });
-      queryClient.invalidateQueries({ queryKey: ["ai-queue"] });
-      queryClient.invalidateQueries({ queryKey: ["queue-count"] });
-      queryClient.invalidateQueries({ queryKey: ["analysis"] });
-      queryClient.invalidateQueries({ queryKey: ["streets"] });
-      toast.success(`Синхронізовано з LUN: ${res.synced ?? 0} кв.`);
-    },
-    onError: () => {
-      toast.error("Не вдалося оновити оголошення з LUN", {
-        action: {
-          label: "Повторити",
-          onClick: () => syncMutation.mutate(),
-        },
-      });
-    },
-  });
-
   const { data: queueData } = useQuery<{
     unreadCount?: number;
-    aiPendingCount?: number;
   }>({
     queryKey: ["queue-count"],
     enabled: !isLoginPage,
     queryFn: async () => {
       const res = await fetch("/api/queue?countOnly=1");
-      if (!res.ok) return { unreadCount: 0, aiPendingCount: 0 };
+      if (!res.ok) return { unreadCount: 0 };
       return res.json();
     },
     refetchInterval: 20_000,
@@ -143,7 +107,6 @@ export const Navbar = React.memo(function Navbar() {
   }
 
   const unreadCount = queueData?.unreadCount ?? 0;
-  const aiPendingCount = queueData?.aiPendingCount ?? 0;
   const user = authData?.authenticated ? authData.user : null;
   const initials = getInitials(user?.name, user?.email);
 
@@ -171,11 +134,8 @@ export const Navbar = React.memo(function Navbar() {
               const active =
                 item.href === "/"
                   ? pathname === "/"
-                  : pathname.startsWith(item.href);
-              const tooltipLabel =
-                item.showQueueBadges && aiPendingCount > 0
-                  ? `${item.label} · ${aiPendingCount} в черзі`
-                  : item.label;
+                  : pathname.startsWith(item.href.split("?")[0]);
+              const tooltipLabel = item.label;
 
               return (
                 <Tooltip key={item.href}>
@@ -197,12 +157,7 @@ export const Navbar = React.memo(function Navbar() {
                   >
                     <Icon className="size-3.5" />
                     <span className="hidden md:inline">{item.label}</span>
-                    {item.showQueueBadges && aiPendingCount > 0 ? (
-                      <Badge variant="secondary" className="h-4 gap-0.5 px-1 text-[10px] tabular-nums">
-                        <GeminiIcon className="size-2.5" />
-                        {aiPendingCount}
-                      </Badge>
-                    ) : item.showQueueBadges && unreadCount > 0 ? (
+                    {item.showQueueBadges && unreadCount > 0 ? (
                       <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px] tabular-nums">
                         {unreadCount}
                       </Badge>
@@ -247,12 +202,6 @@ export const Navbar = React.memo(function Navbar() {
                   <AvatarFallback className="bg-primary text-xs font-semibold text-primary-foreground">
                     {initials}
                   </AvatarFallback>
-                  {syncMutation.isPending && (
-                    <AvatarBadge className="bg-emerald-500" />
-                  )}
-                  {!syncMutation.isPending && syncMutation.isError && (
-                    <AvatarBadge className="bg-destructive" />
-                  )}
                 </Avatar>
               </DropdownMenuTrigger>
 
@@ -283,32 +232,6 @@ export const Navbar = React.memo(function Navbar() {
                 <DropdownMenuSeparator />
 
                 <DropdownMenuGroup>
-                  {aiPendingCount > 0 && (
-                    <DropdownMenuItem render={<Link href="/queue?tab=ai" />}>
-                      <GeminiIcon className="size-4" />
-                      <span className="flex-1">Черга Gemini AI</span>
-                      <Badge variant="secondary" className="tabular-nums">
-                        {aiPendingCount}
-                      </Badge>
-                    </DropdownMenuItem>
-                  )}
-
-                  <DropdownMenuItem
-                    disabled={syncMutation.isPending}
-                    onClick={() => syncMutation.mutate()}
-                  >
-                    {syncMutation.isPending ? (
-                      <Spinner />
-                    ) : (
-                      <RefreshCw className="size-4" />
-                    )}
-                    <span>
-                      {syncMutation.isPending
-                        ? "Синхронізація..."
-                        : "Оновити з LUN"}
-                    </span>
-                  </DropdownMenuItem>
-
                   <DropdownMenuItem onClick={toggleTheme}>
                     {dark ? (
                       <Sun className="size-4" />
@@ -355,7 +278,6 @@ export const Navbar = React.memo(function Navbar() {
         onShortcutsOpenChange={setShortcutsOpen}
         dark={dark}
         onToggleTheme={toggleTheme}
-        onTriggerSync={() => syncMutation.mutate()}
       />
     </header>
   );

@@ -49,7 +49,7 @@ pub(crate) fn hides_phone(url: &str) -> bool {
 }
 
 /// True when an OLX / Dom.ria listing flags a brand-new (~1 day old) seller account.
-fn is_new_account(url: &str, text: &str) -> bool {
+pub(crate) fn is_new_account(url: &str, text: &str) -> bool {
     if !hides_phone(url) {
         return false;
     }
@@ -222,7 +222,7 @@ fn is_redundant_note(norm: &str) -> bool {
     .any(|kw| norm.contains(kw))
 }
 
-fn merge_notes(text_notes: &[String], photos: Option<&PhotoReview>) -> Vec<String> {
+pub(crate) fn merge_notes(text_notes: &[String], photos: Option<&PhotoReview>) -> Vec<String> {
     let mut out = Vec::new();
     // When photo review ran, it already read the full post text: use its notes alone to avoid duplicates.
     let source: &[String] = match photos {

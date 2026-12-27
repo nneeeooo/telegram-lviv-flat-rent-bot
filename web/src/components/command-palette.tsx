@@ -12,7 +12,6 @@ import {
   Layers,
   MapPin,
   Moon,
-  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -46,7 +45,6 @@ interface CommandPaletteProps {
   onShortcutsOpenChange: (open: boolean) => void;
   dark: boolean;
   onToggleTheme: () => void;
-  onTriggerSync: () => void;
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -125,7 +123,6 @@ export function CommandPalette({
   onShortcutsOpenChange,
   dark,
   onToggleTheme,
-  onTriggerSync,
 }: CommandPaletteProps) {
   const router = useRouter();
 
@@ -239,15 +236,6 @@ export function CommandPalette({
             <CommandSeparator />
 
             <CommandGroup heading="Дії">
-              <CommandItem
-                onSelect={() => {
-                  onOpenChange(false);
-                  onTriggerSync();
-                }}
-              >
-                <RefreshCw />
-                <span>Оновити оголошення з LUN</span>
-              </CommandItem>
               <CommandItem
                 onSelect={() => {
                   onToggleTheme();
