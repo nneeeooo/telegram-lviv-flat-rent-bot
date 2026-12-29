@@ -10,6 +10,7 @@ mod config;
 mod filter;
 mod listing;
 mod lun;
+mod olx;
 mod parse;
 mod rates;
 mod session;
@@ -209,11 +210,49 @@ async fn evaluate_with_agy(
         return Err(Skip::Duplicate);
     }
 
-    // Location & filters confirmed: geocode house number (if any) and run photo inspection with live checklist.
+    // Location & filters confirmed: fetch real OLX description (catches підселення / removed ads)
+    // BEFORE showing progress or running photo inspection.
+    let mut full_text = l.text.clone();
     let mut coords = l.coords;
+    if l.url.contains("olx.") {
+        match olx::fetch(http, &l.url).await {
+            Ok(ad) => {
+                if !ad.active {
+                    return Err(Skip::Rented);
+                }
+                if !ad.title.is_empty() || !ad.description.is_empty() {
+                    full_text = format!("{}\n\n{}\n{}", l.text, ad.title, ad.description);
+                    let ep = parse::parse(&full_text);
+                    if ep.not_flat {
+                        return Err(Skip::NotFlat);
+                    }
+                    if ep.rented {
+                        return Err(Skip::Rented);
+                    }
+                    if p.heating == parse::Heating::Unknown {
+                        p.heating = ep.heating;
+                    }
+                    if p.seller == parse::Seller::Unknown {
+                        p.seller = ep.seller;
+                    }
+                    if p.area.is_none() {
+                        p.area = ep.area;
+                    }
+                    if phone.is_none() {
+                        phone = parse::phone(&full_text);
+                    }
+                }
+                if coords.is_none() {
+                    coords = ad.coords;
+                }
+            }
+            Err(e) => eprintln!("olx {}: {e:#}", l.id),
+        }
+    }
+
     if coords.is_none() {
         if let zone::Place::Street(ref street) = place {
-            if let Some(house) = zone::house_number(&l.text, street, &l.url) {
+            if let Some(house) = zone::house_number(&full_text, street, &l.url) {
                 coords = zone::geocode_lviv(http, street, &house).await;
             }
         }
@@ -231,8 +270,16 @@ async fn evaluate_with_agy(
                         Some("Перевіряю фото через Gemini…"),
                     )
                     .await;
-                match client.analyze_photos(&bytes, &l.text).await {
+                match client.analyze_photos(&bytes, &full_text).await {
                     Ok(r) => {
+                        if r.not_flat {
+                            progress.clear().await;
+                            return Err(Skip::NotFlat);
+                        }
+                        if r.rented {
+                            progress.clear().await;
+                            return Err(Skip::Rented);
+                        }
                         agy::merge_photo_fields(&mut p, &mut phone, &r);
                         progress.step("Перевірка фото завершена", None).await;
                         review = Some(r);

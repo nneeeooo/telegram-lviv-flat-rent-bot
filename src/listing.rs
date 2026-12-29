@@ -550,6 +550,8 @@ mod tests {
             ..Default::default()
         };
         let review = PhotoReview {
+            not_flat: false,
+            rented: false,
             internet_photo: true,
             remont: "babkin".into(),
             double_bed: "yes".into(),

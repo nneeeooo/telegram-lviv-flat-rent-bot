@@ -288,14 +288,16 @@ pub fn phone(text: &str) -> Option<String> {
 static NOT_FLAT: LazyLock<Regex> = LazyLock::new(|| re(r"будин|котедж|приміщен|магазин|офіс|склад|комерці|\bмаф|гараж|\bсто\b|будівл|\bбар(?:у|\b)|кафе|ресторан|кав'ярн|салон"));
 static RENTED: LazyLock<Regex> = LazyLock::new(|| re(r"\bздано|стоп\s*🛑|🛑"));
 
-/// A room in a shared flat ("оренда кімнати", "підселення"), not a flat.
-static ROOM_SHARE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"оренд\w*\s+кімнати|здається\s+(?:\w+\s+)?кімната|підселенн"));
+/// A room in a shared flat ("оренда кімнати", "підселення", "здам кімнату"), not a whole flat.
+static ROOM_SHARE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"оренд\w*\s+кімнати|здаєть\w*\s+(?:\w+\s+)?кімнат[ау]|здам\s+(?:окрем\w*\s+|ізольован\w*\s+)?кімнат[ау]|підселенн|підселю|шука\w*\s+сусід[аук]|в\s+сусідн\w*\s+кімнат")
+});
 
-/// Head of the post (first ~150 chars) says what is rented.
+/// Head of the post (first ~150 chars) says what is rented; room-share / підселення is checked anywhere.
 fn not_flat(t: &str) -> bool {
     let head: String = t.chars().take(150).collect();
-    (NOT_FLAT.is_match(&head) && !head.contains("квартир")) || ROOM_SHARE.is_match(&head)
+    let share = ROOM_SHARE.is_match(t) && !t.contains("без підселен");
+    (NOT_FLAT.is_match(&head) && !head.contains("квартир")) || share
 }
 
 pub fn parse(text: &str) -> Parsed {
@@ -452,6 +454,10 @@ mod tests {
         assert!(p("Оренда приміщення на вул. Богдана Хмельницького").not_flat);
         assert!(p("Оренда просторого будинку у Львові, Рясне-1").not_flat);
         assert!(!p("Оренда 2-кімнатної квартири\nЦегляний будинок").not_flat);
+        // Підселення buried deep in an OLX description past 150 chars must still be rejected.
+        let deep = format!("{} Підселення в окрему кімнату до дівчини.", "Оренда 2к квартири на вул. Антоновича. ".repeat(6));
+        assert!(p(&deep).not_flat);
+        assert!(!p("Оренда 2к квартири, вся квартира ваша, без підселення").not_flat);
         assert!(p("+380938834***Здано✅").rented);
         assert!(p("Наразі стоп 🛑").rented);
     }
